@@ -7,7 +7,6 @@ import {
   applyFontToDocument
 } from "./shared.mjs";
 
-
 const state = {
   prefs: { ...DEFAULT_PREFS },
   locks: {
@@ -16,6 +15,7 @@ const state = {
   },
   cookies: [],
   localStorageEntries: [],
+  readableTabIds: new Set(),
   searchQuery: "",
   editingContext: null
 };
@@ -111,7 +111,6 @@ function applyServiceModeBlur() {
   }
 }
 
-
 function getBaseDomain(host) {
   if (!host) return "";
   const parts = host.split(".").filter(Boolean);
@@ -159,8 +158,6 @@ async function savePrefs() {
   await chrome.storage.local.set({ [SHARED_KEYS.prefs]: state.prefs });
 }
 
-
-
 async function loadCookies() {
   const all = await chrome.cookies.getAll({});
   state.cookies = all.map((c) => ({
@@ -199,6 +196,7 @@ async function loadLocalStorageFromTabs() {
   const tabs = await chrome.tabs.query({});
   const webTabs = tabs.filter((t) => t.id && t.url && /^https?:\/\//i.test(t.url));
   const collected = [];
+  const readableIds = new Set();
   const diagLines = [
     `Browser UA: ${navigator.userAgent}`,
     `Total tabs: ${tabs.length} | HTTP(S) tabs: ${webTabs.length}`
@@ -247,6 +245,9 @@ async function loadLocalStorageFromTabs() {
     if (errText) {
       diagLines.push(`• [ERR] ${hostLabel}: ${errText}`);
     } else {
+      if (payload) {
+        readableIds.add(tab.id);
+      }
       diagLines.push(`• [OK] ${hostLabel}: ${itemCount} key(s)`);
     }
 
@@ -263,6 +264,7 @@ async function loadLocalStorageFromTabs() {
     }
   }
 
+  state.readableTabIds = readableIds;
   state.localStorageEntries = collected;
   diagLines.push(`Total LS entries read: ${collected.length}`);
   setDiagnostics(diagLines.join("\n"));
@@ -271,7 +273,6 @@ async function loadLocalStorageFromTabs() {
     showStatus("Some tabs could not be read due to browser script restrictions. Check Diagnostics.", true);
   }
 }
-
 function matchesDomainScope(itemHost, targetHost, baseDomain, subTab) {
   if (subTab === "all") return true;
   if (!targetHost) return false;
@@ -291,7 +292,7 @@ function matchesDomainScope(itemHost, targetHost, baseDomain, subTab) {
 }
 
 function filterBySubTab(entries, getHostFn, type) {
-  const targetHost = normalizeHost(state.prefs.targetSite);
+  const targetHost = normalizeHost(getEffectiveTargetSite());
   const baseDomain = getBaseDomain(targetHost);
   const q = state.searchQuery.trim().toLowerCase();
 
@@ -443,7 +444,7 @@ function renderEntries() {
   if (visible.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    if (state.prefs.subTab !== "all" && !normalizeHost(state.prefs.targetSite)) {
+    if (state.prefs.subTab !== "all" && !normalizeHost(getEffectiveTargetSite())) {
       empty.textContent = "Open Advanced Options to enter a site URL/domain or pick an open tab.";
     } else if (state.prefs.hideLocked && lockedCount > 0) {
       empty.textContent = `All ${lockedCount} matching entry/entries are locked and currently hidden.`;
@@ -692,7 +693,6 @@ async function handleDeleteAllUnlocked() {
     }`
   );
 }
-
 function handleExport() {
   const payload = {
     exportedAt: new Date().toISOString(),
@@ -764,12 +764,47 @@ async function handleImportFile(file) {
 }
 
 async function openTabPicker() {
+  if (state.readableTabIds.size === 0) {
+    await loadLocalStorageFromTabs();
+  }
+
   const tabs = await chrome.tabs.query({});
-  const webTabs = tabs.filter((t) => t.url && /^https?:\/\//i.test(t.url));
+  const webTabs = tabs.filter(
+    (t) => t.id && t.url && /^https?:\/\//i.test(t.url) && state.readableTabIds.has(t.id)
+  );
   el.openTabsList.innerHTML = "";
 
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "tab-pick-item";
+
+  const resetTitle = document.createElement("div");
+  resetTitle.className = "tab-pick-title";
+  resetTitle.textContent = "Default (Clear Target Site)";
+
+  const resetSub = document.createElement("div");
+  resetSub.className = "tab-pick-url";
+  resetSub.textContent = "Unset active site URL / domain";
+
+  resetBtn.append(resetTitle, resetSub);
+  resetBtn.addEventListener("click", async () => {
+    state.prefs.targetSite = "";
+    el.targetSiteInput.value = "";
+    applyServiceModeBlur();
+    await savePrefs();
+    await chrome.runtime.sendMessage({ action: "setLastActiveTabUrl", url: "" });
+    el.tabPickerModal.close();
+    await refreshAllData();
+    showStatus("Cleared target site back to default.");
+  });
+
+  el.openTabsList.append(resetBtn);
+
   if (webTabs.length === 0) {
-    el.openTabsList.innerHTML = '<div class="empty-state">No open HTTP/HTTPS tabs found.</div>';
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "No readable open HTTP/HTTPS tabs found.";
+    el.openTabsList.appendChild(empty);
   } else {
     for (const tab of webTabs) {
       const btn = document.createElement("button");
@@ -785,8 +820,7 @@ async function openTabPicker() {
       urlDiv.className = "tab-pick-url";
       urlDiv.textContent = tab.url;
 
-      btn.appendChild(titleDiv);
-      btn.appendChild(urlDiv);
+      btn.append(titleDiv, urlDiv);
 
       btn.addEventListener("click", async () => {
         state.prefs.targetSite = tab.url;
@@ -806,11 +840,17 @@ async function openTabPicker() {
   el.tabPickerModal.showModal();
 }
 
+function getEffectiveTargetSite() {
+  const isAdvancedOpen = Boolean(el.advancedOptionsPanel && !el.advancedOptionsPanel.hidden);
+  return isAdvancedOpen ? state.prefs.targetSite : "";
+}
+
 function toggleAdvancedOptions() {
   const isOpen = !el.advancedOptionsPanel.hidden;
   el.advancedOptionsPanel.hidden = isOpen;
   el.advancedOptionsBtn.setAttribute("aria-expanded", String(!isOpen));
   el.advancedOptionsBtn.textContent = !isOpen ? "Advanced Options ▴" : "Advanced Options ▾";
+  renderEntries();
 }
 
 async function refreshAllData() {

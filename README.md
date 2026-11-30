@@ -9,7 +9,7 @@ Useful Privacy tool for managing your cookies and local storage across multiple 
 
 > [!warning]
 > This was designed for mobile devices.
-> Also note thst changing extension title may not work on custom browser forks like titanium or vanadium.
+> Also note that changing extension title may not work on custom browser forks like titanium or vanadium.
 ---
 
 ## Features

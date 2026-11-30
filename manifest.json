@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cookie & Storage Manager",
-  "version": "1.2.2",
+  "version": "1.2.5",
   "description": "Local-only manager for cookies and localStorage with lock protection, custom themes, fonts, and icons.",
   "permissions": [
     "cookies",
