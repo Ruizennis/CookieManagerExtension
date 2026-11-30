@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Cookie & Storage Manager",
+  "version": "1.2.2",
+  "description": "Local-only manager for cookies and localStorage with lock protection, custom themes, fonts, and icons.",
+  "permissions": [
+    "cookies",
+    "contextMenus",
+    "storage",
+    "tabs",
+    "scripting",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Cookie Manager"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; connect-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self';"
+  }
+}

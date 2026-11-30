@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="mocha">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Settings — Private Cookie &amp; Storage Manager</title>
+  <link rel="stylesheet" href="manager.css">
+  <style id="custom-theme-style"></style>
+  <style id="custom-font-style"></style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-gear-fill" viewBox="0 0 16 16">
+            <path d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"/>
+          </svg>
+        </span>
+        <div>
+          <h1>Settings &amp; Customization</h1>
+          <p class="subtitle">Catppuccin themes, font folders, toolbar icons &amp; title, and service mode</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <a href="manager.html" class="btn btn-primary">Exit Settings</a>
+      </div>
+    </header>
+
+    <main class="settings-grid">
+      <section class="settings-card">
+        <h2>Service Mode (Privacy Blur)</h2>
+        <p>Blur cookie/LS names, keys, domains (including custom URLs), and values until tapped or clicked.</p>
+        <div class="settings-row">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="serviceModeCheckbox">
+            <span>Enable Service Mode</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h2>Catppuccin Theme &amp; Custom CSS</h2>
+        <p>Choose a Catppuccin flavor (Mocha is default) or load a custom <code>.css</code> stylesheet.</p>
+        <div class="settings-row">
+          <select id="themeSelect" aria-label="Select Catppuccin theme">
+            <option value="mocha">Mocha (Default)</option>
+            <option value="macchiato">Macchiato</option>
+            <option value="frappe">Frappé</option>
+            <option value="latte">Latte</option>
+            <option value="custom-css" disabled>Custom Loaded CSS</option>
+          </select>
+          <label class="btn btn-secondary">
+            <span>Load .CSS</span>
+            <input type="file" id="cssFileInput" accept=".css,text/css" hidden>
+          </label>
+          <button type="button" id="clearCssBtn" class="btn btn-ghost">Clear Custom CSS</button>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h2>Font Folder</h2>
+        <p>Upload a folder of <code>.ttf</code> fonts and switch between them.</p>
+        <div class="settings-row">
+          <select id="fontSelect" aria-label="Select saved custom font">
+            <option value="">Default System Font</option>
+          </select>
+          <label class="btn btn-secondary">
+            <span>Upload Font Folder</span>
+            <input
+              type="file"
+              id="fontFolderInput"
+              accept=".ttf,font/ttf"
+              webkitdirectory
+              directory
+              multiple
+              hidden
+            >
+          </label>
+          <button type="button" id="clearFontsBtn" class="btn btn-ghost">Clear Saved Fonts</button>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h2>Toolbar Icons &amp; Title</h2>
+        <p>Upload multiple images for the toolbar icon, pick one from the dropdown, and set the toolbar title.</p>
+        <div class="settings-row">
+          <select id="iconSelect" aria-label="Select saved toolbar icon">
+            <option value="default">Default Icon</option>
+          </select>
+          <label class="btn btn-secondary">
+            <span>Add Icon(s)</span>
+            <input
+              type="file"
+              id="iconFileInput"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              multiple
+              hidden
+            >
+          </label>
+          <button type="button" id="resetIconBtn" class="btn btn-ghost">Reset Icon</button>
+        </div>
+        <div id="iconPreviewBar" class="icon-preview-bar" aria-label="Icon previews">
+          <div class="icon-preview-current">
+            <span id="iconPreviewBadge" class="icon-preview-thumb" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-cup-hot-fill" viewBox="0 0 16 16">
+                <path fill-rule="evenodd" d="M.5 6a.5.5 0 0 0-.488.608l1.652 7.434A2.5 2.5 0 0 0 4.104 16h5.792a2.5 2.5 0 0 0 2.44-1.958l.131-.59a3 3 0 0 0 1.3-5.854l.221-.99A.5.5 0 0 0 13.5 6zM13 12.5a2 2 0 0 1-.316-.025l.867-3.898A2.001 2.001 0 0 1 13 12.5"/>
+                <path d="m4.4.8-.003.004-.014.019a4 4 0 0 0-.204.31 2 2 0 0 0-.141.267c-.026.06-.034.092-.037.103v.004a.6.6 0 0 0 .091.248c.075.133.178.272.308.445l.01.012c.118.158.26.347.37.543.112.2.22.455.22.745 0 .188-.065.368-.119.494a3 3 0 0 1-.202.388 5 5 0 0 1-.253.382l-.018.025-.005.008-.002.002A.5.5 0 0 1 3.6 4.2l.003-.004.014-.019a4 4 0 0 0 .204-.31 2 2 0 0 0 .141-.267c.026-.06.034-.092.037-.103a.6.6 0 0 0-.09-.252A4 4 0 0 0 3.6 2.8l-.01-.012a5 5 0 0 1-.37-.543A1.53 1.53 0 0 1 3 1.5c0-.188.065-.368.119-.494.059-.138.134-.274.202-.388a6 6 0 0 1 .253-.382l.025-.035A.5.5 0 0 1 4.4.8m3 0-.003.004-.014.019a4 4 0 0 0-.204.31 2 2 0 0 0-.141.267c-.026.06-.034.092-.037.103v.004a.6.6 0 0 0 .091.248c.075.133.178.272.308.445l.01.012c.118.158.26.347.37.543.112.2.22.455.22.745 0 .188-.065.368-.119.494a3 3 0 0 1-.202.388 5 5 0 0 1-.253.382l-.018.025-.005.008-.002.002A.5.5 0 0 1 6.6 4.2l.003-.004.014-.019a4 4 0 0 0 .204-.31 2 2 0 0 0 .141-.267c.026-.06.034-.092.037-.103a.6.6 0 0 0-.09-.252A4 4 0 0 0 6.6 2.8l-.01-.012a5 5 0 0 1-.37-.543A1.53 1.53 0 0 1 6 1.5c0-.188.065-.368.119-.494.059-.138.134-.274.202-.388a6 6 0 0 1 .253-.382l.025-.035A.5.5 0 0 1 7.4.8m3 0-.003.004-.014.019a4 4 0 0 0-.204.31 2 2 0 0 0-.141.267c-.026.06-.034.092-.037.103v.004a.6.6 0 0 0 .091.248c.075.133.178.272.308.445l.01.012c.118.158.26.347.37.543.112.2.22.455.22.745 0 .188-.065.368-.119.494a3 3 0 0 1-.202.388 5 5 0 0 1-.252.382l-.019.025-.005.008-.002.002A.5.5 0 0 1 9.6 4.2l.003-.004.014-.019a4 4 0 0 0 .204-.31 2 2 0 0 0 .141-.267c.026-.06.034-.092.037-.103a.6.6 0 0 0-.09-.252A4 4 0 0 0 9.6 2.8l-.01-.012a5 5 0 0 1-.37-.543A1.53 1.53 0 0 1 9 1.5c0-.188.065-.368.119-.494.059-.138.134-.274.202-.388a6 6 0 0 1 .253-.382l.025-.035A.5.5 0 0 1 10.4.8"/>
+              </svg>
+            </span>
+            <span id="iconPreviewLabel" class="subtitle">Default Icon</span>
+          </div>
+          <div id="iconThumbnails" class="icon-thumbnails"></div>
+        </div>
+
+        <div class="settings-row">
+          <input
+            type="text"
+            id="toolbarTitleInput"
+            placeholder="Cookie Manager"
+            aria-label="Toolbar icon title"
+          >
+          <button type="button" id="saveToolbarTitleBtn" class="btn btn-secondary">Save Title</button>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h2>Browser Integration</h2>
+        <p>Control whether the extension appears in the page/selection right-click menu.</p>
+        <div class="settings-row">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="contextMenuCheckbox" checked>
+            <span>Enable right-click menu</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h2>About</h2>
+        <p>View the live extension version, repository link, privacy notes, and credits.</p>
+        <div class="settings-row">
+          <button type="button" id="openAboutBtn" class="btn btn-secondary">About App</button>
+          <span id="settingsVersionBadge" class="subtitle">v—</span>
+        </div>
+      </section>
+
+    </main>
+  </div>
+  <dialog id="aboutDialog" class="about-dialog" aria-labelledby="aboutTitle">
+    <div class="about-modal-card">
+      <div class="about-icon-badge" aria-hidden="true">i</div>
+      <h2 id="aboutTitle" class="about-heading">About Cookie &amp; Storage Manager</h2>
+
+      <p class="about-copy">
+        Cookie &amp; Storage Manager is a tool for inspecting, editing, and managing cookies and local storage across your browser sessions.
+      </p>
+
+      <p class="about-copy">
+        Developed with care for your privacy. All storage inspection and edits happen locally in your browser.
+      </p>
+
+      <div class="about-note" role="note">
+        <span class="about-note-icon" aria-hidden="true">⚠️</span>
+        <p class="about-note-text">
+          <strong>Note:</strong> Storage behavior and available keys may vary by site, frame, and browser permissions. Results can differ based on page state and active privacy settings.
+        </p>
+      </div>
+
+      <div class="about-meta">
+        <div class="about-meta-row">
+          <span class="about-meta-label">Version</span>
+          <span id="aboutVersionValue" class="about-meta-value">—</span>
+        </div>
+        <div class="about-meta-row">
+          <span class="about-meta-label">Source</span>
+          <a
+            id="aboutGithubLink"
+            class="about-link"
+            href="https://github.com/Ruizennis/CookieManagerExtension"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            https://github.com/Ruizennis/CookieManagerExtension
+          </a>
+        </div>
+        <div class="about-meta-row about-meta-stack">
+          <span class="about-meta-label">Credits</span>
+          <ul class="about-credits-list">
+            <li><a class="about-link" href="https://catppuccin.com/" rel="noopener noreferrer" target="_blank">Catppuccin</a></li>
+            <li><a class="about-link" href="https://icons.getbootstrap.com/" rel="noopener noreferrer" target="_blank">Bootstrap icons</a></li>
+            <li><a class="about-link" href="https://gemini.google.com" rel="noopener noreferrer" target="_blank">Google Gemini (development assistance)</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <p class="about-license">MIT License</p>
+
+      <div class="about-actions">
+        <button type="button" id="closeAboutBtn" class="about-ok-btn">OK</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="settings.js"></script>
+</body>
+</html>
