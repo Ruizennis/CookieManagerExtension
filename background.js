@@ -1,5 +1,6 @@
 const STORAGE_KEYS = {
   settings: "pcsm_settings",
+  uiPrefs: "pcsm_ui_prefs_v1",
   iconLibrary: "pcsm_icon_library_v1",
   selectedIconId: "pcsm_selected_icon_id_v1",
   toolbarTitle: "pcsm_toolbar_title_v1"
@@ -11,8 +12,12 @@ const DEFAULT_SETTINGS = {
 };
 
 const CONTEXT_MENU_ID = "pcsm-open-manager";
+const EXTENSION_BASE_URL = chrome.runtime.getURL("");
 
 let settingsCache = { ...DEFAULT_SETTINGS };
+let isOpeningManagerTab = false;
+let isEnforcingSingleTab = false;
+const tabActionQueue = new Map();
 
 function getManifestDefaultTitle() {
   const manifest = chrome.runtime.getManifest();
@@ -22,6 +27,11 @@ function getManifestDefaultTitle() {
     manifest?.name ||
     "Extension"
   );
+}
+
+async function isLightThemeActive() {
+  const stored = await chrome.storage.local.get([STORAGE_KEYS.uiPrefs]);
+  return stored[STORAGE_KEYS.uiPrefs]?.theme === "latte";
 }
 
 async function loadSettings() {
@@ -105,16 +115,18 @@ async function renderImageDataToImageData(dataUrl, size) {
   }
 }
 
-
-async function createFallbackIconImageData(size) {
+async function createFallbackIconImageData(size, isLight = false) {
   const canvas = new OffscreenCanvas(size, size);
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Canvas 2D context unavailable");
   }
 
+  const bgColor = isLight ? "#ffffff" : "#000000";
+  const fgColor = isLight ? "#000000" : "#ffffff";
+
   ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = "#000000";
+  ctx.fillStyle = bgColor;
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, size * 0.42, 0, Math.PI * 2);
   ctx.fill();
@@ -126,7 +138,7 @@ async function createFallbackIconImageData(size) {
   ctx.save();
   ctx.translate(offset, offset);
   ctx.scale(scale, scale);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = fgColor;
 
   const cupBody = new Path2D(
     "M.5 6a.5.5 0 0 0-.488.608l1.652 7.434A2.5 2.5 0 0 0 4.104 16h5.792a2.5 2.5 0 0 0 2.44-1.958l.131-.59a3 3 0 0 0 1.3-5.854l.221-.99A.5.5 0 0 0 13.5 6zM13 12.5a2 2 0 0 1-.316-.025l.867-3.898A2.001 2.001 0 0 1 13 12.5"
@@ -142,20 +154,16 @@ async function createFallbackIconImageData(size) {
   return ctx.getImageData(0, 0, size, size);
 }
 
-
 async function applyDefaultFallbackIcon() {
+  const isLight = await isLightThemeActive();
   const [icon16, icon32] = await Promise.all([
-    createFallbackIconImageData(16),
-    createFallbackIconImageData(32)
+    createFallbackIconImageData(16, isLight),
+    createFallbackIconImageData(32, isLight)
   ]);
   await chrome.action.setIcon({
-    imageData: {
-      16: icon16,
-      32: icon32
-    }
+    imageData: { 16: icon16, 32: icon32 }
   });
 }
-
 
 async function applyCustomIconFromDataUrl(dataUrl) {
   const [icon16, icon32] = await Promise.all([
@@ -163,10 +171,7 @@ async function applyCustomIconFromDataUrl(dataUrl) {
     renderImageDataToImageData(dataUrl, 32)
   ]);
   await chrome.action.setIcon({
-    imageData: {
-      16: icon16,
-      32: icon32
-    }
+    imageData: { 16: icon16, 32: icon32 }
   });
 }
 
@@ -185,53 +190,152 @@ async function restoreIconAndTitleState() {
     STORAGE_KEYS.toolbarTitle
   ]);
 
-  const iconLibrary = Array.isArray(stored[STORAGE_KEYS.iconLibrary]) ? stored[STORAGE_KEYS.iconLibrary] : [];
+  const iconLibrary = Array.isArray(stored[STORAGE_KEYS.iconLibrary])
+    ? stored[STORAGE_KEYS.iconLibrary]
+    : [];
   let selectedIconId = stored[STORAGE_KEYS.selectedIconId] || "default";
+  const chosen =
+    selectedIconId !== "default"
+      ? iconLibrary.find((item) => item.id === selectedIconId)
+      : null;
 
-  if (selectedIconId !== "default") {
-    const chosen = iconLibrary.find((item) => item.id === selectedIconId);
-    if (chosen && chosen.dataUrl) {
-      try {
-        await applyCustomIconFromDataUrl(chosen.dataUrl);
-      } catch {
-        selectedIconId = "default";
-        await chrome.storage.local.set({ [STORAGE_KEYS.selectedIconId]: "default" });
-        await applyDefaultFallbackIcon();
-      }
-    } else {
+  if (chosen?.dataUrl) {
+    try {
+      await applyCustomIconFromDataUrl(chosen.dataUrl);
+    } catch {
       selectedIconId = "default";
       await chrome.storage.local.set({ [STORAGE_KEYS.selectedIconId]: "default" });
       await applyDefaultFallbackIcon();
     }
   } else {
+    if (selectedIconId !== "default") {
+      selectedIconId = "default";
+      await chrome.storage.local.set({ [STORAGE_KEYS.selectedIconId]: "default" });
+    }
     await applyDefaultFallbackIcon();
   }
 
   await applyToolbarTitle(stored[STORAGE_KEYS.toolbarTitle] || getManifestDefaultTitle());
 }
 
-async function openManagerTab(sourceTab) {
-  const current = await loadSettings();
-  let targetUrl = current.lastActiveTabUrl || "";
+function enqueueTabEnforcement(tabId, task) {
+  const prev = tabActionQueue.get(tabId) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(task)
+    .finally(() => {
+      if (tabActionQueue.get(tabId) === next) {
+        tabActionQueue.delete(tabId);
+      }
+    });
+  tabActionQueue.set(tabId, next);
+  return next;
+}
 
-  if (sourceTab && sourceTab.url && /^https?:\/\//i.test(sourceTab.url)) {
-    targetUrl = sourceTab.url;
-    await saveSettings({ lastActiveTabUrl: targetUrl });
-  } else {
-    const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    const candidate = activeTabs.find((t) => t.url && /^https?:\/\//i.test(t.url));
-    if (candidate) {
-      targetUrl = candidate.url;
-      await saveSettings({ lastActiveTabUrl: targetUrl });
+function handleExtraExtensionTab(candidateTabId, candidateUrl) {
+  if (
+    isEnforcingSingleTab ||
+    typeof candidateTabId !== "number" ||
+    !candidateUrl.startsWith(EXTENSION_BASE_URL)
+  ) {
+    return;
+  }
+
+  enqueueTabEnforcement(candidateTabId, async () => {
+    const allTabs = await chrome.tabs.query({});
+    const extTabs = allTabs.filter(
+      (t) =>
+        typeof t.id === "number" &&
+        ((typeof t.url === "string" && t.url.startsWith(EXTENSION_BASE_URL)) ||
+          (typeof t.pendingUrl === "string" && t.pendingUrl.startsWith(EXTENSION_BASE_URL)))
+    );
+
+    if (extTabs.length <= 1) {
+      return;
     }
-  }
 
-  const managerUrl = new URL(chrome.runtime.getURL("manager.html"));
-  if (targetUrl) {
-    managerUrl.searchParams.set("site", targetUrl);
-  }
+    const keeper = extTabs.find((t) => t.id !== candidateTabId) || extTabs[0];
+    if (keeper.id === candidateTabId) {
+      return;
+    }
 
-  await chrome.tabs.create({ url: managerUrl.toString() });
+    isEnforcingSingleTab = true;
+    try {
+      await chrome.tabs.update(keeper.id, { active: true });
+      if (typeof keeper.windowId === "number") {
+        await chrome.windows.update(keeper.windowId, { focused: true });
+      }
+      await chrome.tabs.remove(candidateTabId);
+    } catch {
+      // Tab may already be closed
+    } finally {
+      isEnforcingSingleTab = false;
+    }
+  });
+}
+
+async function openManagerTab(sourceTab) {
+  if (isOpeningManagerTab) {
+    return;
+  }
+  isOpeningManagerTab = true;
+
+  try {
+    const current = await loadSettings();
+    let targetUrl = current.lastActiveTabUrl || "";
+
+    if (sourceTab && sourceTab.url && /^https?:\/\//i.test(sourceTab.url)) {
+      targetUrl = sourceTab.url;
+      await saveSettings({ lastActiveTabUrl: targetUrl });
+    } else {
+      const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const candidate = activeTabs.find((t) => t.url && /^https?:\/\//i.test(t.url));
+      if (candidate) {
+        targetUrl = candidate.url;
+        await saveSettings({ lastActiveTabUrl: targetUrl });
+      }
+    }
+
+    const tabs = await chrome.tabs.query({});
+    const existingExtTabs = tabs.filter(
+      (tab) =>
+        typeof tab.id === "number" &&
+        typeof tab.url === "string" &&
+        tab.url.startsWith(EXTENSION_BASE_URL)
+    );
+
+    if (existingExtTabs.length > 0) {
+      const primaryTab = existingExtTabs[0];
+      const extraTabIds = existingExtTabs
+        .slice(1)
+        .map((t) => t.id)
+        .filter((id) => typeof id === "number");
+
+      if (extraTabIds.length > 0) {
+        isEnforcingSingleTab = true;
+        try {
+          await chrome.tabs.remove(extraTabIds);
+        } finally {
+          isEnforcingSingleTab = false;
+        }
+      }
+
+      await chrome.tabs.update(primaryTab.id, { active: true });
+      if (typeof primaryTab.windowId === "number") {
+        await chrome.windows.update(primaryTab.windowId, { focused: true });
+      }
+      return;
+    }
+
+    const managerUrl = new URL(chrome.runtime.getURL("manager.html"));
+    if (targetUrl) {
+      managerUrl.searchParams.set("site", targetUrl);
+    }
+
+    await chrome.tabs.create({ url: managerUrl.toString() });
+  } finally {
+    isOpeningManagerTab = false;
+  }
 }
 
 chrome.action.onClicked.addListener((tab) => {
@@ -242,6 +346,14 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === CONTEXT_MENU_ID) {
     openManagerTab(tab);
   }
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  handleExtraExtensionTab(tab.id, tab.pendingUrl || tab.url || "");
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  handleExtraExtensionTab(tabId, changeInfo.url || tab?.url || tab?.pendingUrl || "");
 });
 
 chrome.runtime.onInstalled.addListener(async (details) => {
@@ -280,27 +392,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
       await loadSettings();
+      const stored = await chrome.storage.local.get([
+        STORAGE_KEYS.iconLibrary,
+        STORAGE_KEYS.selectedIconId,
+        STORAGE_KEYS.toolbarTitle
+      ]);
+      const iconLibrary = Array.isArray(stored[STORAGE_KEYS.iconLibrary])
+        ? stored[STORAGE_KEYS.iconLibrary]
+        : [];
+
       switch (message.action) {
         case "getSettings": {
-          const stored = await chrome.storage.local.get([
-            STORAGE_KEYS.iconLibrary,
-            STORAGE_KEYS.selectedIconId,
-            STORAGE_KEYS.toolbarTitle
-          ]);
           sendResponse({
             ok: true,
             settings: settingsCache,
-            iconLibrary: Array.isArray(stored[STORAGE_KEYS.iconLibrary]) ? stored[STORAGE_KEYS.iconLibrary] : [],
+            iconLibrary,
             selectedIconId: stored[STORAGE_KEYS.selectedIconId] || "default",
             toolbarTitle: stored[STORAGE_KEYS.toolbarTitle] || getManifestDefaultTitle()
           });
           break;
         }
         case "addIcons": {
-          const stored = await chrome.storage.local.get([STORAGE_KEYS.iconLibrary]);
-          const existing = Array.isArray(stored[STORAGE_KEYS.iconLibrary]) ? stored[STORAGE_KEYS.iconLibrary] : [];
           const incoming = Array.isArray(message.items) ? message.items : [];
-          const merged = [...existing, ...incoming];
+          const merged = [...iconLibrary, ...incoming];
           const nextSelectedId = message.selectId || (incoming[0] ? incoming[0].id : "default");
 
           await chrome.storage.local.set({
@@ -309,7 +423,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
 
           const selectedObj = merged.find((i) => i.id === nextSelectedId);
-          if (selectedObj && selectedObj.dataUrl) {
+          if (selectedObj?.dataUrl) {
             await applyCustomIconFromDataUrl(selectedObj.dataUrl);
           }
 
@@ -322,21 +436,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         case "selectIcon": {
           const iconId = message.iconId || "default";
-          const stored = await chrome.storage.local.get([STORAGE_KEYS.iconLibrary]);
-          const merged = Array.isArray(stored[STORAGE_KEYS.iconLibrary]) ? stored[STORAGE_KEYS.iconLibrary] : [];
-
           if (iconId === "default") {
             await chrome.storage.local.set({ [STORAGE_KEYS.selectedIconId]: "default" });
             await applyDefaultFallbackIcon();
-            sendResponse({ ok: true, iconLibrary: merged, selectedIconId: "default" });
+            sendResponse({ ok: true, iconLibrary, selectedIconId: "default" });
           } else {
-            const chosen = merged.find((i) => i.id === iconId);
+            const chosen = iconLibrary.find((i) => i.id === iconId);
             if (!chosen) {
               throw new Error("Selected icon not found");
             }
             await applyCustomIconFromDataUrl(chosen.dataUrl);
             await chrome.storage.local.set({ [STORAGE_KEYS.selectedIconId]: iconId });
-            sendResponse({ ok: true, iconLibrary: merged, selectedIconId: iconId });
+            sendResponse({ ok: true, iconLibrary, selectedIconId: iconId });
           }
           break;
         }
@@ -361,6 +472,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const url = typeof message.url === "string" ? message.url : "";
           await saveSettings({ lastActiveTabUrl: url });
           sendResponse({ ok: true });
+          break;
+        }
+        case "clearData": {
+          const clearAll = Boolean(message.all);
+          const clearIcons = clearAll || Boolean(message.icons);
+
+          if (clearIcons) {
+            await chrome.storage.local.set({
+              [STORAGE_KEYS.iconLibrary]: [],
+              [STORAGE_KEYS.selectedIconId]: "default"
+            });
+            await applyDefaultFallbackIcon();
+          }
+
+          if (clearAll) {
+            settingsCache = { ...DEFAULT_SETTINGS };
+            const defaultTitle = getManifestDefaultTitle();
+            await chrome.storage.local.set({
+              [STORAGE_KEYS.settings]: settingsCache,
+              [STORAGE_KEYS.toolbarTitle]: defaultTitle
+            });
+            await applyToolbarTitle(defaultTitle);
+            createContextMenu();
+
+            sendResponse({
+              ok: true,
+              toolbarTitle: defaultTitle,
+              contextMenuEnabled: settingsCache.contextMenuEnabled
+            });
+          } else {
+            sendResponse({ ok: true });
+          }
           break;
         }
         default:

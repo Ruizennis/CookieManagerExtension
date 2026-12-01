@@ -7,164 +7,79 @@ import {
   applyFontToDocument
 } from "./shared.mjs";
 
+const $ = (id) => document.getElementById(id);
+
 const state = {
   prefs: { ...DEFAULT_PREFS },
-  locks: {
-    cookies: [],
-    localStorage: []
-  },
+  lockSets: { cookies: new Set(), localStorage: new Set() },
   cookies: [],
   localStorageEntries: [],
+  renderedEntries: [],
   readableTabIds: new Set(),
   searchQuery: "",
-  editingContext: null
+  editingContext: null,
+  lastStatus: "",
+  lastDiagnostics: ""
 };
 
 const el = {
-  customThemeStyle: document.getElementById("custom-theme-style"),
-  customFontStyle: document.getElementById("custom-font-style"),
-  advancedOptionsBtn: document.getElementById("advancedOptionsBtn"),
-  advancedOptionsPanel: document.getElementById("advancedOptionsPanel"),
-  hideLockedCheckbox: document.getElementById("hideLockedCheckbox"),
-  targetSiteInput: document.getElementById("targetSiteInput"),
-  useOpenTabBtn: document.getElementById("useOpenTabBtn"),
-  refreshBtn: document.getElementById("refreshBtn"),
-  statusBanner: document.getElementById("statusBanner"),
-  diagnosticsBox: document.getElementById("diagnosticsBox"),
-  searchInput: document.getElementById("searchInput"),
   mainTabs: Array.from(document.querySelectorAll(".main-tab")),
   subTabs: Array.from(document.querySelectorAll(".sub-tab")),
-  subTabAll: document.getElementById("subTabAll"),
-  cookiesCountBadge: document.getElementById("cookiesCountBadge"),
-  lsCountBadge: document.getElementById("lsCountBadge"),
-  entriesContainer: document.getElementById("entriesContainer"),
-  addEntryBtn: document.getElementById("addEntryBtn"),
-  exportBtn: document.getElementById("exportBtn"),
-  importFileInput: document.getElementById("importFileInput"),
-  lockSummaryText: document.getElementById("lockSummaryText"),
-  deleteAllBtn: document.getElementById("deleteAllBtn"),
-  entryModal: document.getElementById("entryModal"),
-  entryForm: document.getElementById("entryForm"),
-  modalTitle: document.getElementById("modalTitle"),
-  closeModalBtn: document.getElementById("closeModalBtn"),
-  cancelModalBtn: document.getElementById("cancelModalBtn"),
-  modalDomainLabel: document.getElementById("modalDomainLabel"),
-  modalDomainInput: document.getElementById("modalDomainInput"),
-  modalNameLabel: document.getElementById("modalNameLabel"),
-  modalNameInput: document.getElementById("modalNameInput"),
-  modalValueInput: document.getElementById("modalValueInput"),
-  cookieExtraFields: document.getElementById("cookieExtraFields"),
-  modalPathInput: document.getElementById("modalPathInput"),
-  modalSameSiteInput: document.getElementById("modalSameSiteInput"),
-  modalSecureInput: document.getElementById("modalSecureInput"),
-  modalHttpOnlyInput: document.getElementById("modalHttpOnlyInput"),
-  modalLockInput: document.getElementById("modalLockInput"),
-  tabPickerModal: document.getElementById("tabPickerModal"),
-  closeTabPickerBtn: document.getElementById("closeTabPickerBtn"),
-  openTabsList: document.getElementById("openTabsList")
+  customThemeStyle: $("custom-theme-style"),
+  customFontStyle: $("custom-font-style")
+};
+for (const id of [
+  "advancedOptionsBtn", "advancedOptionsPanel", "hideLockedCheckbox", "targetSiteInput",
+  "useOpenTabBtn", "refreshBtn", "diagnosticsBox", "copyLogsBtn", "searchInput",
+  "subTabAll", "cookiesCountBadge", "lsCountBadge", "entriesContainer", "addEntryBtn",
+  "exportBtn", "importFileInput", "lockSummaryText", "deleteAllBtn", "entryModal",
+  "entryForm", "modalTitle", "closeModalBtn", "cancelModalBtn", "modalDomainLabel",
+  "modalDomainInput", "modalNameLabel", "modalNameInput", "modalValueInput",
+  "cookieExtraFields", "modalPathInput", "modalSameSiteInput", "modalSecureInput",
+  "modalHttpOnlyInput", "modalLockInput", "tabPickerModal", "closeTabPickerBtn", "openTabsList"
+]) el[id] = $(id);
+
+const showStatus = (message, isError = false) => {
+  state.lastStatus = message ? `${isError ? "[ERROR]" : "[STATUS]"} ${message}` : "";
+  if (el.diagnosticsBox) {
+    el.diagnosticsBox.textContent = state.lastStatus
+      ? `${state.lastStatus}\n\n${state.lastDiagnostics}`
+      : state.lastDiagnostics;
+    el.diagnosticsBox.style.borderColor = isError ? "var(--danger)" : "var(--border-color)";
+  }
 };
 
-function showStatus(message, isError = false) {
-  if (!el.statusBanner) return;
-  if (!message) {
-    el.statusBanner.textContent = "";
-    el.statusBanner.classList.remove("visible");
-    return;
-  }
-  el.statusBanner.textContent = message;
-  el.statusBanner.style.borderColor = isError ? "var(--danger)" : "var(--border-color)";
-  el.statusBanner.style.color = isError ? "var(--danger)" : "var(--text-secondary)";
-  el.statusBanner.classList.add("visible");
-}
+const getLockKey = (type, item) =>
+  type === "cookies"
+    ? `${(item.domain || "").replace(/^\./, "").toLowerCase()}|${item.path || "/"}|${item.name}`
+    : `${(item.origin || "").toLowerCase()}|${item.key}`;
 
-function setDiagnostics(text) {
-  if (el.diagnosticsBox) {
-    el.diagnosticsBox.textContent = text;
-  }
-}
+const saveLocks = () =>
+  chrome.storage.local.set({
+    [SHARED_KEYS.locks]: {
+      cookies: Array.from(state.lockSets.cookies),
+      localStorage: Array.from(state.lockSets.localStorage)
+    }
+  });
 
-function attachTapToReveal(element) {
-  if (!element) return;
-  element.classList.remove("revealed");
-  element.classList.add("service-blur");
-  if (!element.dataset.blurBound) {
-    element.dataset.blurBound = "1";
-    element.addEventListener("click", () => {
-      if (state.prefs.serviceMode && element.classList.contains("service-blur")) {
-        element.classList.add("revealed");
-      }
-    });
-  }
-}
+const setLocked = (type, lockId, locked) => {
+  const set = state.lockSets[type === "cookies" ? "cookies" : "localStorage"];
+  locked ? set.add(lockId) : set.delete(lockId);
+  return saveLocks();
+};
 
-function clearBlur(element) {
-  if (!element) return;
-  element.classList.remove("service-blur", "revealed");
-}
+const savePrefs = () => chrome.storage.local.set({ [SHARED_KEYS.prefs]: state.prefs });
 
-function applyServiceModeBlur() {
-  const enabled = Boolean(state.prefs.serviceMode);
-  if (enabled) {
-    attachTapToReveal(el.targetSiteInput);
-  } else {
-    clearBlur(el.targetSiteInput);
-  }
-}
-
-function getBaseDomain(host) {
-  if (!host) return "";
-  const parts = host.split(".").filter(Boolean);
-  if (parts.length <= 2) return host;
-  const last = parts[parts.length - 1];
-  const secondLast = parts[parts.length - 2];
-  if (
-    last.length === 2 &&
-    ["co", "com", "org", "net", "gov", "ac"].includes(secondLast) &&
-    parts.length >= 3
-  ) {
-    return parts.slice(-3).join(".");
-  }
-  return parts.slice(-2).join(".");
-}
-
-function cookieLockKey(cookie) {
-  const domain = (cookie.domain || "").replace(/^\./, "").toLowerCase();
-  const path = cookie.path || "/";
-  return `${domain}|${path}|${cookie.name}`;
-}
-
-function lsLockKey(entry) {
-  return `${(entry.origin || "").toLowerCase()}|${entry.key}`;
-}
-
-function isLocked(type, lockId) {
-  const list = type === "cookies" ? state.locks.cookies : state.locks.localStorage;
-  return list.includes(lockId);
-}
-
-async function setLocked(type, lockId, locked) {
-  const key = type === "cookies" ? "cookies" : "localStorage";
-  const currentSet = new Set(state.locks[key]);
-  if (locked) {
-    currentSet.add(lockId);
-  } else {
-    currentSet.delete(lockId);
-  }
-  state.locks[key] = Array.from(currentSet);
-  await chrome.storage.local.set({ [SHARED_KEYS.locks]: state.locks });
-}
-
-async function savePrefs() {
-  await chrome.storage.local.set({ [SHARED_KEYS.prefs]: state.prefs });
-}
+const cookieUrlFromParts = (domain, path, secure) =>
+  `${secure ? "https" : "http"}://${domain.replace(/^\./, "")}${path?.startsWith("/") ? path : "/"}`;
 
 async function loadCookies() {
   const all = await chrome.cookies.getAll({});
-  state.cookies = all.map((c) => ({
-    ...c,
-    domain: (c.domain || "").replace(/^\./, "").toLowerCase(),
-    path: c.path || "/"
-  }));
+  state.cookies = all.map((c) => {
+    const domain = (c.domain || "").replace(/^\./, "").toLowerCase();
+    const path = c.path || "/";
+    return { ...c, domain, path, _search: `${domain} ${path} ${c.name} ${c.value ?? ""}`.toLowerCase() };
+  });
 }
 
 function readPageLocalStorage() {
@@ -172,62 +87,58 @@ function readPageLocalStorage() {
   let storageError = "";
   try {
     const storage = window.localStorage;
-    for (let i = 0; i < storage.length; i += 1) {
-      const k = storage.key(i);
-      if (k !== null) {
-        items.push({
-          key: k,
-          value: String(storage.getItem(k) ?? "")
-        });
+    if (!storage) {
+      storageError = "window.localStorage is unavailable";
+    } else {
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key === null) continue;
+        try {
+          items.push({ key, value: String(storage.getItem(key) ?? "") });
+        } catch (err) {
+          items.push({ key, value: `[Unreadable value: ${err instanceof Error ? err.message : String(err)}]` });
+        }
       }
     }
   } catch (err) {
     storageError = err instanceof Error ? err.message : String(err);
   }
-  return {
-    origin: window.location.origin,
-    host: window.location.hostname.toLowerCase(),
-    items,
-    storageError
-  };
+  return { origin: window.location.origin, host: window.location.hostname.toLowerCase(), items, storageError };
 }
-
-async function loadLocalStorageFromTabs() {
-  const tabs = await chrome.tabs.query({});
-  const webTabs = tabs.filter((t) => t.id && t.url && /^https?:\/\//i.test(t.url));
-  const collected = [];
-  const readableIds = new Set();
-  const diagLines = [
-    `Browser UA: ${navigator.userAgent}`,
-    `Total tabs: ${tabs.length} | HTTP(S) tabs: ${webTabs.length}`
-  ];
-  let scriptErrors = 0;
-
-  for (const tab of webTabs) {
-    let payload = null;
-    let isoErr = "";
-    let mainErr = "";
-
+async function loadLocalStorageFromTabs({ allowWake = false, allowPermissionPrompt = false } = {}) {
+  const waitForTabComplete = async (tabId, timeoutMs = 3000) => {
     try {
-      const isoRes = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: readPageLocalStorage
-      });
-      payload = isoRes && isoRes[0] ? isoRes[0].result : null;
+      const tab = await chrome.tabs.get(tabId);
+      if (!tab || tab.status === "complete") return tab;
+    } catch {
+      return null;
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        resolve(res);
+      };
+      const timer = setTimeout(async () => done(await chrome.tabs.get(tabId).catch(() => null)), timeoutMs);
+      const onUpdated = (id, info, updatedTab) => id === tabId && info.status === "complete" && done(updatedTab);
+      chrome.tabs.onUpdated.addListener(onUpdated);
+    });
+  };
+
+  const tryReadTab = async (tabId) => {
+    let payload = null, isoErr = "", mainErr = "";
+    try {
+      payload = (await chrome.scripting.executeScript({ target: { tabId }, func: readPageLocalStorage }))?.[0]?.result || null;
     } catch (err) {
       isoErr = err instanceof Error ? err.message : String(err);
-      scriptErrors += 1;
     }
-
-    if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
+    if (!payload || payload.storageError || !payload.items?.length) {
       try {
-        const mainRes = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          world: "MAIN",
-          func: readPageLocalStorage
-        });
-        const mainPayload = mainRes && mainRes[0] ? mainRes[0].result : null;
-        if (mainPayload && Array.isArray(mainPayload.items) && mainPayload.items.length > 0) {
+        const mainPayload = (await chrome.scripting.executeScript({ target: { tabId }, func: readPageLocalStorage, world: "MAIN" }))?.[0]?.result || null;
+        if (mainPayload && !mainPayload.storageError && (mainPayload.items?.length || !payload || payload.storageError)) {
           payload = mainPayload;
           isoErr = "";
         } else if (!payload && mainPayload) {
@@ -237,29 +148,87 @@ async function loadLocalStorageFromTabs() {
         mainErr = err instanceof Error ? err.message : String(err);
       }
     }
+    return { payload, isoErr, mainErr };
+  };
 
-    const itemCount = payload && Array.isArray(payload.items) ? payload.items.length : 0;
-    const hostLabel = normalizeHost(tab.url) || tab.url;
-    const errText = payload?.storageError || mainErr || isoErr;
+  const ERROR_HINTS = [
+    [/cannot access contents|manifest must request permission/i, "Host access is restricted or the tab needs waking. Click Refresh to prompt for site access, or enable 'Allow on all sites' in browser extension settings."],
+    [/cannot access.*(chrome:\/\/|extension:\/\/|about:)/i, "Internal browser and extension pages cannot be inspected."],
+    [/frame was removed|no tab with id|tab was closed/i, "The tab navigated or closed mid-scan—click Refresh to rescan."],
+    [/securityerror|access is denied|unavailable/i, "Site or browser privacy settings may be blocking localStorage on this page."]
+  ];
+
+  const tabs = await chrome.tabs.query({});
+  const webTabs = tabs.filter((t) => typeof t.id === "number" && /^https?:\/\//i.test(t.url || ""));
+
+  const scanAll = () =>
+    Promise.all(
+      webTabs.map(async (rawTab) => {
+        let tab = rawTab.status === "loading" ? (await waitForTabComplete(rawTab.id)) || rawTab : rawTab;
+        const tabUrl = tab.url || rawTab.url;
+        let result = await tryReadTab(tab.id);
+        if (allowWake && tab.discarded && (!result.payload || result.payload.storageError)) {
+          try {
+            await chrome.tabs.reload(tab.id);
+            tab = (await waitForTabComplete(tab.id)) || tab;
+            result = await tryReadTab(tab.id);
+          } catch {}
+        }
+        return { tab, tabUrl, ...result };
+      })
+    );
+
+  let perTabResults = await scanAll();
+
+  if (allowPermissionPrompt && chrome.permissions?.request) {
+    const origins = new Set();
+    for (const r of perTabResults) {
+      const err = r.payload?.storageError || (!r.payload ? (r.mainErr || r.isoErr) : "");
+      if (err.toLowerCase().includes("manifest must request permission")) {
+        try { origins.add(`${new URL(r.tabUrl).origin}/*`); } catch {}
+      }
+    }
+    if (origins.size > 0) {
+      try {
+        if (await chrome.permissions.request({ origins: Array.from(origins) })) {
+          perTabResults = await scanAll();
+        }
+      } catch {}
+    }
+  }
+
+  const collected = [], seenOriginKeys = new Set(), readableIds = new Set();
+  const diagLines = [`Browser UA: ${navigator.userAgent}`, `Total tabs: ${tabs.length} | HTTP(S) tabs: ${webTabs.length}`];
+  let scriptErrors = 0;
+
+  for (const { tab, tabUrl, payload, isoErr, mainErr } of perTabResults) {
+    const hostLabel = normalizeHost(tabUrl) || tabUrl;
+    const errText = payload?.storageError || (!payload ? (mainErr || isoErr) : "");
 
     if (errText) {
-      diagLines.push(`• [ERR] ${hostLabel}: ${errText}`);
+      scriptErrors += 1;
+      const msg = String(errText || "Unknown error").trim();
+      const hint = tab?.discarded
+        ? "Tab is sleeping/discarded—click Refresh to auto-wake it, or open the tab directly."
+        : ERROR_HINTS.find(([re]) => re.test(msg))?.[1] || "Try opening and refreshing this tab, then click Refresh.";
+      diagLines.push(`• [ERR] ${hostLabel}: ${msg} \nSuggestion: ${hint}`);
     } else {
-      if (payload) {
-        readableIds.add(tab.id);
-      }
-      diagLines.push(`• [OK] ${hostLabel}: ${itemCount} key(s)`);
+      readableIds.add(tab.id);
+      const suffix = isoErr && mainErr ? ` (isolated: ${isoErr}; main: ${mainErr})` : "";
+      diagLines.push(`• [OK] ${hostLabel}: ${payload?.items?.length || 0} key(s)${suffix}`);
     }
 
-    if (payload && Array.isArray(payload.items)) {
+    if (Array.isArray(payload?.items)) {
+      let parsedUrl = null;
+      try { parsedUrl = new URL(tabUrl); } catch {}
+      const origin = payload.origin || parsedUrl?.origin || "";
+      const host = (payload.host || parsedUrl?.hostname || "").toLowerCase();
+
       for (const item of payload.items) {
-        collected.push({
-          origin: payload.origin || new URL(tab.url).origin,
-          host: (payload.host || new URL(tab.url).hostname).toLowerCase(),
-          tabId: tab.id,
-          key: item.key,
-          value: item.value
-        });
+        const dedupeKey = `${origin}\0${item.key}`;
+        if (seenOriginKeys.has(dedupeKey)) continue;
+        seenOriginKeys.add(dedupeKey);
+        collected.push({ origin, host, tabId: tab.id, key: item.key, value: item.value, _search: `${origin} ${item.key} ${item.value ?? ""}`.toLowerCase() });
       }
     }
   }
@@ -267,202 +236,136 @@ async function loadLocalStorageFromTabs() {
   state.readableTabIds = readableIds;
   state.localStorageEntries = collected;
   diagLines.push(`Total LS entries read: ${collected.length}`);
-  setDiagnostics(diagLines.join("\n"));
-
+  state.lastDiagnostics = diagLines.join("\n");
+  if (el.diagnosticsBox) {
+    el.diagnosticsBox.textContent = state.lastStatus ? `${state.lastStatus}\n\n${state.lastDiagnostics}` : state.lastDiagnostics;
+  }
   if (collected.length === 0 && webTabs.length > 0 && scriptErrors > 0) {
-    showStatus("Some tabs could not be read due to browser script restrictions. Check Diagnostics.", true);
+    showStatus("Some tabs could not be read. Tap Refresh to auto-wake/request site access, or check Diagnostics.", true);
   }
 }
-function matchesDomainScope(itemHost, targetHost, baseDomain, subTab) {
-  if (subTab === "all") return true;
-  if (!targetHost) return false;
 
-  const isDirectOrRootMatch =
-    itemHost === targetHost ||
-    itemHost.endsWith(`.${targetHost}`) ||
-    (baseDomain && (itemHost === baseDomain || itemHost.endsWith(`.${baseDomain}`)));
-
-  if (subTab === "current") {
-    return isDirectOrRootMatch;
-  }
-  if (subTab === "subdomains") {
-    return isDirectOrRootMatch && itemHost !== targetHost && itemHost !== baseDomain;
-  }
-  return true;
-}
-
-function filterBySubTab(entries, getHostFn, type) {
-  const targetHost = normalizeHost(getEffectiveTargetSite());
-  const baseDomain = getBaseDomain(targetHost);
-  const q = state.searchQuery.trim().toLowerCase();
-
-  return entries.filter((item) => {
-    const itemHost = (getHostFn(item) || "").toLowerCase();
-    if (!matchesDomainScope(itemHost, targetHost, baseDomain, state.prefs.subTab)) {
-      return false;
-    }
-
-    if (state.prefs.hideLocked) {
-      const lockId = type === "cookies" ? cookieLockKey(item) : lsLockKey(item);
-      if (isLocked(type, lockId)) {
-        return false;
-      }
-    }
-
-    if (!q) return true;
-    return JSON.stringify(item).toLowerCase().includes(q);
+async function runOnOriginTabs(origin, func, args, cachedTabs = null, requireMatch = false) {
+  const tabs = cachedTabs || (await chrome.tabs.query({}));
+  const matching = tabs.filter((t) => {
+    if (!t.id || !/^https?:\/\//i.test(t.url || "")) return false;
+    try { return new URL(t.url).origin === origin; } catch { return false; }
   });
+  if (requireMatch && matching.length === 0) {
+    throw new Error(`Open a tab on ${origin} first so Local Storage can be written.`);
+  }
+  await Promise.all(
+    matching.map((tab) =>
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args }).catch((err) => {
+        if (requireMatch) throw err;
+      })
+    )
+  );
 }
 
-function getVisibleEntries() {
-  if (state.prefs.mainTab === "cookies") {
-    return filterBySubTab(state.cookies, (c) => c.domain, "cookies");
-  }
-  return filterBySubTab(state.localStorageEntries, (ls) => ls.host, "localStorage");
-}
-
-function cookieUrlFromParts(domain, path, secure) {
-  const cleanHost = domain.replace(/^\./, "");
-  const cleanPath = path && path.startsWith("/") ? path : "/";
-  const scheme = secure ? "https" : "http";
-  return `${scheme}://${cleanHost}${cleanPath}`;
-}
-
-async function deleteCookieSafe(cookie) {
-  const lockId = cookieLockKey(cookie);
-  if (isLocked("cookies", lockId)) {
-    showStatus(`Blocked: Cookie "${cookie.name}" is locked and cannot be deleted.`, true);
-    return false;
-  }
-  const url = cookieUrlFromParts(cookie.domain, cookie.path, cookie.secure);
-  await chrome.cookies.remove({ url, name: cookie.name });
-  return true;
-}
-
-async function deleteLocalStorageSafe(entry) {
-  const lockId = lsLockKey(entry);
-  if (isLocked("localStorage", lockId)) {
-    showStatus(`Blocked: Local Storage key "${entry.key}" is locked and cannot be deleted.`, true);
-    return false;
-  }
-
-  const tabs = await chrome.tabs.query({});
-  const matchingTabs = tabs.filter((t) => {
-    if (!t.id || !t.url || !/^https?:\/\//i.test(t.url)) return false;
-    try {
-      return new URL(t.url).origin === entry.origin;
-    } catch {
-      return false;
-    }
-  });
-
-  for (const tab of matchingTabs) {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: (k) => {
-          window.localStorage.removeItem(k);
-        },
-        args: [entry.key]
-      });
-    } catch {
-      // Ignore inaccessible tab
-    }
-  }
-  return true;
-}
-
-async function upsertLocalStorageEntry(originInput, key, value) {
-  const normalizedOrigin = /^https?:\/\//i.test(originInput.trim())
-    ? new URL(originInput.trim()).origin
-    : `https://${normalizeHost(originInput)}`;
-
-  const tabs = await chrome.tabs.query({});
-  const matchingTabs = tabs.filter((t) => {
-    if (!t.id || !t.url || !/^https?:\/\//i.test(t.url)) return false;
-    try {
-      return new URL(t.url).origin === normalizedOrigin;
-    } catch {
-      return false;
-    }
-  });
-
-  if (matchingTabs.length === 0) {
-    throw new Error(`Open a tab on ${normalizedOrigin} first so Local Storage can be written.`);
-  }
-
-  for (const tab of matchingTabs) {
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: (k, v) => {
-        window.localStorage.setItem(k, v);
-      },
-      args: [key, value]
-    });
-  }
-}
-
-function updateTabLabels() {
+function getVisibleAndLockCount() {
   const isCookies = state.prefs.mainTab === "cookies";
-  el.mainTabs.forEach((btn) => {
-    const active = btn.dataset.mainTab === state.prefs.mainTab;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
-  });
+  const type = isCookies ? "cookies" : "localStorage";
+  const entries = isCookies ? state.cookies : state.localStorageEntries;
+  const lockSet = state.lockSets[type];
+  const subTab = state.prefs.subTab;
+  const targetHost = normalizeHost(el.advancedOptionsPanel && !el.advancedOptionsPanel.hidden ? state.prefs.targetSite : "");
+  const q = state.searchQuery.trim().toLowerCase();
+  const hideLocked = Boolean(state.prefs.hideLocked);
 
-  el.subTabs.forEach((btn) => {
-    const active = btn.dataset.subTab === state.prefs.subTab;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
+  let baseDomain = "";
+  if (targetHost) {
+    const parts = targetHost.split(".").filter(Boolean);
+    baseDomain = parts.length <= 2
+      ? targetHost
+      : parts.length >= 3 && parts[parts.length - 1].length === 2 && ["co", "com", "org", "net", "gov", "ac"].includes(parts[parts.length - 2])
+        ? parts.slice(-3).join(".")
+        : parts.slice(-2).join(".");
+  }
+
+  const visible = [];
+  let lockedCount = 0;
+
+  for (const item of entries) {
+    if (subTab !== "all") {
+      if (!targetHost) continue;
+      const itemHost = (isCookies ? item.domain : item.host) || "";
+      const isMatch = itemHost === targetHost || itemHost.endsWith(`.${targetHost}`) || (baseDomain && (itemHost === baseDomain || itemHost.endsWith(`.${baseDomain}`)));
+      if ((subTab === "current" && !isMatch) || (subTab === "subdomains" && (!isMatch || itemHost === targetHost || itemHost === baseDomain))) continue;
+    }
+    if (q && !item._search.includes(q)) continue;
+
+    const lockId = getLockKey(type, item);
+    const locked = lockSet.has(lockId);
+    if (locked) {
+      lockedCount += 1;
+      if (hideLocked) continue;
+    }
+    visible.push({ item, lockId, locked });
+  }
+
+  return { isCookies, visible, lockedCount };
+}
+function renderEntries() {
+  const { isCookies, visible, lockedCount } = getVisibleAndLockCount();
+  const serviceMode = Boolean(state.prefs.serviceMode);
+
+  el.mainTabs.forEach((b) => {
+    const active = b.dataset.mainTab === state.prefs.mainTab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  el.subTabs.forEach((b) => {
+    const active = b.dataset.subTab === state.prefs.subTab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
   });
 
   el.subTabAll.textContent = isCookies ? "All Cookies" : "All Local Storage";
   el.addEntryBtn.textContent = isCookies ? "+ Add Cookie" : "+ Add Local Storage";
   el.cookiesCountBadge.textContent = String(state.cookies.length);
   el.lsCountBadge.textContent = String(state.localStorageEntries.length);
-}
-
-function renderEntries() {
-  updateTabLabels();
-  applyServiceModeBlur();
-
-  const isCookies = state.prefs.mainTab === "cookies";
-  const allScopeEntries = isCookies
-    ? filterBySubTab(state.cookies, (c) => c.domain, "cookies")
-    : filterBySubTab(state.localStorageEntries, (ls) => ls.host, "localStorage");
-
-  const lockedCount = allScopeEntries.filter((item) =>
-    isCookies
-      ? isLocked("cookies", cookieLockKey(item))
-      : isLocked("localStorage", lsLockKey(item))
-  ).length;
-
-  const visible = getVisibleEntries();
   el.lockSummaryText.textContent = `${lockedCount} locked`;
-  el.entriesContainer.innerHTML = "";
+
+  el.targetSiteInput?.classList.toggle("service-blur", serviceMode);
+  if (!serviceMode) el.targetSiteInput?.classList.remove("revealed");
+
+  state.renderedEntries = visible;
 
   if (visible.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    if (state.prefs.subTab !== "all" && !normalizeHost(getEffectiveTargetSite())) {
-      empty.textContent = "Open Advanced Options to enter a site URL/domain or pick an open tab.";
-    } else if (state.prefs.hideLocked && lockedCount > 0) {
-      empty.textContent = `All ${lockedCount} matching entry/entries are locked and currently hidden.`;
-    } else {
-      empty.textContent = "No matching entries found for this view.";
-    }
-    el.entriesContainer.appendChild(empty);
+    const hasHost = Boolean(normalizeHost(el.advancedOptionsPanel && !el.advancedOptionsPanel.hidden ? state.prefs.targetSite : ""));
+    empty.textContent =
+      state.prefs.subTab !== "all" && !hasHost
+        ? "No Localstorage Entries / Cookies found with these filters."
+        : state.prefs.hideLocked && lockedCount > 0
+          ? `All ${lockedCount} matching entry/entries are locked and currently hidden.`
+          : "No matching entries found for this view.";
+    el.entriesContainer.replaceChildren(empty);
     return;
   }
 
-  for (const item of visible) {
-    const lockId = isCookies ? cookieLockKey(item) : lsLockKey(item);
-    const locked = isLocked(isCookies ? "cookies" : "localStorage", lockId);
+  const frag = document.createDocumentFragment();
+  const blurClass = serviceMode ? " service-blur" : "";
+  const makeBtn = (action, label, cls = "btn-secondary", disabled = false, title = "") => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `btn ${cls} btn-sm`;
+    btn.dataset.action = action;
+    btn.textContent = label;
+    btn.disabled = disabled;
+    if (title) btn.title = title;
+    return btn;
+  };
+
+  visible.forEach(({ item, locked }, index) => {
     const titleText = isCookies ? item.name : item.key;
     const scopeText = isCookies ? `${item.domain}${item.path}` : item.origin;
 
     const card = document.createElement("article");
     card.className = `entry-card${locked ? " is-locked" : ""}`;
+    card.dataset.idx = String(index);
 
     const top = document.createElement("div");
     top.className = "entry-top";
@@ -471,136 +374,65 @@ function renderEntries() {
     meta.className = "entry-meta";
 
     const nameEl = document.createElement("span");
-    nameEl.className = "entry-name";
+    nameEl.className = `entry-name${blurClass}`;
     nameEl.textContent = titleText;
     nameEl.title = titleText;
 
     const domainBadge = document.createElement("span");
-    domainBadge.className = "badge";
+    domainBadge.className = `badge${blurClass}`;
     domainBadge.textContent = scopeText;
     domainBadge.title = scopeText;
 
-    meta.appendChild(nameEl);
-    meta.appendChild(domainBadge);
-
+    meta.append(nameEl, domainBadge);
     if (locked) {
       const lockBadge = document.createElement("span");
       lockBadge.className = "badge badge-lock";
-      lockBadge.textContent = "LOCKED";
+      lockBadge.textContent = "🔐";
       meta.appendChild(lockBadge);
     }
 
     const actions = document.createElement("div");
     actions.className = "entry-actions";
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-secondary btn-sm";
-    copyBtn.textContent = "Copy Value";
-    copyBtn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(String(item.value ?? ""));
-      showStatus(`Copied value for "${titleText}".`);
-    });
-
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "btn btn-secondary btn-sm";
-    editBtn.textContent = "Edit";
-    editBtn.addEventListener("click", () => openEntryModal("edit", item, locked));
-
-    const lockBtn = document.createElement("button");
-    lockBtn.type = "button";
-    lockBtn.className = "btn btn-secondary btn-sm";
-    lockBtn.textContent = locked ? "Unlock" : "Lock";
-    lockBtn.addEventListener("click", async () => {
-      await setLocked(isCookies ? "cookies" : "localStorage", lockId, !locked);
-      showStatus(`${!locked ? "Locked" : "Unlocked"} "${titleText}".`);
-      renderEntries();
-    });
-
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "btn btn-danger btn-sm";
-    deleteBtn.textContent = "Delete";
-    deleteBtn.disabled = locked;
-    deleteBtn.title = locked ? "Locked entries cannot be deleted" : "Delete entry";
-    deleteBtn.addEventListener("click", async () => {
-      if (locked) {
-        showStatus(`Blocked: "${titleText}" is locked and cannot be deleted.`, true);
-        return;
-      }
-      const removed = isCookies ? await deleteCookieSafe(item) : await deleteLocalStorageSafe(item);
-      if (removed) {
-        showStatus(`Deleted "${titleText}".`);
-        await refreshAllData();
-      }
-    });
-
-    actions.appendChild(copyBtn);
-    actions.appendChild(editBtn);
-    actions.appendChild(lockBtn);
-    actions.appendChild(deleteBtn);
+    actions.append(
+      makeBtn("copy", "Copy Value"),
+      makeBtn("edit", "Edit"),
+      makeBtn("lock", locked ? "Unlock" : "Lock"),
+      makeBtn("delete", "Delete", "btn-danger", locked, locked ? "Locked entries cannot be deleted" : "Delete entry")
+    );
 
     const valPre = document.createElement("pre");
-    valPre.className = "entry-value";
+    valPre.className = `entry-value${blurClass}`;
     valPre.textContent = String(item.value ?? "");
 
-    if (state.prefs.serviceMode) {
-      attachTapToReveal(nameEl);
-      attachTapToReveal(domainBadge);
-      attachTapToReveal(valPre);
-    }
+    top.append(meta, actions);
+    card.append(top, valPre);
+    frag.appendChild(card);
+  });
 
-    top.appendChild(meta);
-    top.appendChild(actions);
-    card.appendChild(top);
-    card.appendChild(valPre);
-    el.entriesContainer.appendChild(card);
-  }
+  el.entriesContainer.replaceChildren(frag);
 }
 
 function openEntryModal(mode, existing = null, existingLocked = false) {
   const isCookies = state.prefs.mainTab === "cookies";
-  state.editingContext = {
-    mode,
-    type: isCookies ? "cookies" : "localStorage",
-    original: existing
-  };
+  state.editingContext = { mode, type: isCookies ? "cookies" : "localStorage", original: existing };
 
-  el.modalTitle.textContent =
-    mode === "edit"
-      ? isCookies ? "Edit Cookie" : "Edit Local Storage Entry"
-      : isCookies ? "Add Cookie" : "Add Local Storage Entry";
-
+  el.modalTitle.textContent = `${mode === "edit" ? "Edit" : "Add"} ${isCookies ? "Cookie" : "Local Storage Entry"}`;
   el.modalDomainLabel.textContent = isCookies ? "Domain" : "Origin URL";
   el.modalNameLabel.textContent = isCookies ? "Cookie Name" : "Key";
   el.cookieExtraFields.style.display = isCookies ? "grid" : "none";
 
-  if (mode === "edit" && existing) {
-    el.modalDomainInput.value = isCookies ? existing.domain : existing.origin;
-    el.modalNameInput.value = isCookies ? existing.name : existing.key;
-    el.modalValueInput.value = existing.value ?? "";
-    el.modalLockInput.checked = Boolean(existingLocked);
-    if (isCookies) {
-      el.modalPathInput.value = existing.path || "/";
-      el.modalSameSiteInput.value = existing.sameSite || "lax";
-      el.modalSecureInput.checked = Boolean(existing.secure);
-      el.modalHttpOnlyInput.checked = Boolean(existing.httpOnly);
-    }
-  } else {
-    const defaultHost = normalizeHost(state.prefs.targetSite) || "example.com";
-    el.modalDomainInput.value = isCookies ? defaultHost : `https://${defaultHost}`;
-    el.modalNameInput.value = "";
-    el.modalValueInput.value = "";
-    el.modalLockInput.checked = false;
-    if (isCookies) {
-      el.modalPathInput.value = "/";
-      el.modalSameSiteInput.value = "lax";
-      el.modalSecureInput.checked = true;
-      el.modalHttpOnlyInput.checked = false;
-    }
-  }
+  const defaultHost = normalizeHost(state.prefs.targetSite) || "example.com";
+  el.modalDomainInput.value = existing ? (isCookies ? existing.domain : existing.origin) : (isCookies ? defaultHost : `https://${defaultHost}`);
+  el.modalNameInput.value = existing ? (isCookies ? existing.name : existing.key) : "";
+  el.modalValueInput.value = existing?.value ?? "";
+  el.modalLockInput.checked = Boolean(existingLocked);
 
+  if (isCookies) {
+    el.modalPathInput.value = existing?.path || "/";
+    el.modalSameSiteInput.value = existing?.sameSite || "lax";
+    el.modalSecureInput.checked = existing ? Boolean(existing.secure) : true;
+    el.modalHttpOnlyInput.checked = Boolean(existing?.httpOnly);
+  }
   el.entryModal.showModal();
 }
 
@@ -623,43 +455,29 @@ async function handleEntryFormSubmit(event) {
     if (type === "cookies") {
       const host = normalizeHost(domainOrOrigin);
       const path = el.modalPathInput.value.trim() || "/";
-      const secure = el.modalSecureInput.checked;
-      const httpOnly = el.modalHttpOnlyInput.checked;
       const sameSite = el.modalSameSiteInput.value;
+      const secure = sameSite === "no_restriction" ? true : el.modalSecureInput.checked;
 
       if (mode === "edit" && original && (original.name !== nameOrKey || original.domain !== host || original.path !== path)) {
-        const oldUrl = cookieUrlFromParts(original.domain, original.path, original.secure);
-        await chrome.cookies.remove({ url: oldUrl, name: original.name });
+        await chrome.cookies.remove({ url: cookieUrlFromParts(original.domain, original.path, original.secure), name: original.name });
       }
-
-      const setDetails = {
+      await chrome.cookies.set({
         url: cookieUrlFromParts(host, path, secure),
         name: nameOrKey,
         value,
         path,
         secure,
-        httpOnly,
+        httpOnly: el.modalHttpOnlyInput.checked,
         sameSite
-      };
-      if (sameSite === "no_restriction") {
-        setDetails.secure = true;
-      }
-
-      await chrome.cookies.set(setDetails);
-      const newLockId = cookieLockKey({ domain: host, path, name: nameOrKey });
-      await setLocked("cookies", newLockId, wantLocked);
+      });
+      await setLocked("cookies", getLockKey("cookies", { domain: host, path, name: nameOrKey }), wantLocked);
     } else {
-      const normalizedOrigin = /^https?:\/\//i.test(domainOrOrigin)
-        ? new URL(domainOrOrigin).origin
-        : `https://${normalizeHost(domainOrOrigin)}`;
-
-      if (mode === "edit" && original && (original.key !== nameOrKey || original.origin !== normalizedOrigin)) {
-        await deleteLocalStorageSafe(original);
+      const origin = /^https?:\/\//i.test(domainOrOrigin) ? new URL(domainOrOrigin).origin : `https://${normalizeHost(domainOrOrigin)}`;
+      if (mode === "edit" && original && (original.key !== nameOrKey || original.origin !== origin)) {
+        await runOnOriginTabs(original.origin, (k) => window.localStorage.removeItem(k), [original.key]);
       }
-
-      await upsertLocalStorageEntry(normalizedOrigin, nameOrKey, value);
-      const newLockId = lsLockKey({ origin: normalizedOrigin, key: nameOrKey });
-      await setLocked("localStorage", newLockId, wantLocked);
+      await runOnOriginTabs(origin, (k, v) => window.localStorage.setItem(k, v), [nameOrKey, value], null, true);
+      await setLocked("localStorage", getLockKey("localStorage", { origin, key: nameOrKey }), wantLocked);
     }
 
     el.entryModal.close();
@@ -671,42 +489,31 @@ async function handleEntryFormSubmit(event) {
 }
 
 async function handleDeleteAllUnlocked() {
-  const isCookies = state.prefs.mainTab === "cookies";
-  const visible = getVisibleEntries();
-  let deleted = 0;
-  let skippedLocked = 0;
+  const { isCookies, visible } = getVisibleAndLockCount();
+  const unlocked = visible.filter((e) => !e.locked);
+  const skipped = visible.length - unlocked.length;
 
-  for (const item of visible) {
-    const lockId = isCookies ? cookieLockKey(item) : lsLockKey(item);
-    if (isLocked(isCookies ? "cookies" : "localStorage", lockId)) {
-      skippedLocked += 1;
-      continue;
-    }
-    const ok = isCookies ? await deleteCookieSafe(item) : await deleteLocalStorageSafe(item);
-    if (ok) deleted += 1;
+  if (isCookies) {
+    await Promise.all(unlocked.map(({ item }) => chrome.cookies.remove({ url: cookieUrlFromParts(item.domain, item.path, item.secure), name: item.name })));
+  } else {
+    const cachedTabs = await chrome.tabs.query({});
+    await Promise.all(unlocked.map(({ item }) => runOnOriginTabs(item.origin, (k) => window.localStorage.removeItem(k), [item.key], cachedTabs)));
   }
 
   await refreshAllData();
-  showStatus(
-    `Deleted ${deleted} unlocked ${isCookies ? "cookie(s)" : "local storage entry/entries"}. ${
-      skippedLocked > 0 ? `${skippedLocked} locked item(s) preserved.` : ""
-    }`
-  );
+  showStatus(`Deleted ${unlocked.length} unlocked ${isCookies ? "cookie(s)" : "local storage entry/entries"}.${skipped > 0 ? ` ${skipped} locked item(s) preserved.` : ""}`);
 }
+
 function handleExport() {
-  const payload = {
+  const blob = new Blob([JSON.stringify({
     exportedAt: new Date().toISOString(),
     targetSite: state.prefs.targetSite,
-    locks: state.locks,
+    locks: { cookies: Array.from(state.lockSets.cookies), localStorage: Array.from(state.lockSets.localStorage) },
     cookies: state.cookies,
     localStorage: state.localStorageEntries
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  }, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `storage-cookie-export-${Date.now()}.json`;
-  a.click();
+  Object.assign(document.createElement("a"), { href: url, download: `storage-cookie-export-${Date.now()}.json` }).click();
   URL.revokeObjectURL(url);
   showStatus("Exported JSON snapshot.");
 }
@@ -714,24 +521,20 @@ function handleExport() {
 async function handleImportFile(file) {
   if (!file) return;
   try {
-    const text = await readFileAsText(file);
-    const data = JSON.parse(text);
-
+    const data = JSON.parse(await readFileAsText(file));
     if (data.locks && typeof data.locks === "object") {
-      state.locks = {
-        cookies: Array.from(new Set([...(state.locks.cookies || []), ...(data.locks.cookies || [])])),
-        localStorage: Array.from(new Set([...(state.locks.localStorage || []), ...(data.locks.localStorage || [])]))
-      };
-      await chrome.storage.local.set({ [SHARED_KEYS.locks]: state.locks });
+      for (const id of data.locks.cookies || []) state.lockSets.cookies.add(id);
+      for (const id of data.locks.localStorage || []) state.lockSets.localStorage.add(id);
+      await saveLocks();
     }
 
-    if (Array.isArray(data.cookies)) {
-      for (const c of data.cookies) {
-        if (!c || !c.domain || !c.name) continue;
+    const tasks = (Array.isArray(data.cookies) ? data.cookies : [])
+      .filter((c) => c?.domain && c?.name)
+      .map((c) => {
         const host = normalizeHost(c.domain);
         const path = c.path || "/";
-        const secure = Boolean(c.secure);
-        await chrome.cookies.set({
+        const secure = c.sameSite === "no_restriction" ? true : Boolean(c.secure);
+        return chrome.cookies.set({
           url: cookieUrlFromParts(host, path, secure),
           name: c.name,
           value: String(c.value ?? ""),
@@ -740,20 +543,18 @@ async function handleImportFile(file) {
           httpOnly: Boolean(c.httpOnly),
           sameSite: c.sameSite || "lax"
         });
-      }
-    }
+      });
 
-    if (Array.isArray(data.localStorage)) {
+    if (Array.isArray(data.localStorage) && data.localStorage.length > 0) {
+      const cachedTabs = await chrome.tabs.query({});
       for (const ls of data.localStorage) {
-        if (!ls || !ls.origin || !ls.key) continue;
-        try {
-          await upsertLocalStorageEntry(ls.origin, ls.key, String(ls.value ?? ""));
-        } catch {
-          // Ignore tabs that aren't open
-        }
+        if (!ls?.origin || !ls?.key) continue;
+        const origin = /^https?:\/\//i.test(ls.origin) ? new URL(ls.origin).origin : `https://${normalizeHost(ls.origin)}`;
+        tasks.push(runOnOriginTabs(origin, (k, v) => window.localStorage.setItem(k, v), [ls.key, String(ls.value ?? "")], cachedTabs, true).catch(() => {}));
       }
     }
 
+    await Promise.all(tasks);
     await refreshAllData();
     showStatus("Imported entries and lock states.");
   } catch (err) {
@@ -764,155 +565,165 @@ async function handleImportFile(file) {
 }
 
 async function openTabPicker() {
-  if (state.readableTabIds.size === 0) {
-    await loadLocalStorageFromTabs();
-  }
+  if (state.readableTabIds.size === 0) await loadLocalStorageFromTabs();
+  const webTabs = (await chrome.tabs.query({})).filter((t) => t.id && /^https?:\/\//i.test(t.url || "") && state.readableTabIds.has(t.id));
+  const frag = document.createDocumentFragment();
 
-  const tabs = await chrome.tabs.query({});
-  const webTabs = tabs.filter(
-    (t) => t.id && t.url && /^https?:\/\//i.test(t.url) && state.readableTabIds.has(t.id)
-  );
-  el.openTabsList.innerHTML = "";
+  const makeItem = (titleText, urlText, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tab-pick-item";
+    const t = document.createElement("div");
+    t.className = "tab-pick-title";
+    t.textContent = titleText;
+    const u = document.createElement("div");
+    u.className = "tab-pick-url";
+    u.textContent = urlText;
+    btn.append(t, u);
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
 
-  const resetBtn = document.createElement("button");
-  resetBtn.type = "button";
-  resetBtn.className = "tab-pick-item";
-
-  const resetTitle = document.createElement("div");
-  resetTitle.className = "tab-pick-title";
-  resetTitle.textContent = "Default (Clear Target Site)";
-
-  const resetSub = document.createElement("div");
-  resetSub.className = "tab-pick-url";
-  resetSub.textContent = "Unset active site URL / domain";
-
-  resetBtn.append(resetTitle, resetSub);
-  resetBtn.addEventListener("click", async () => {
-    state.prefs.targetSite = "";
-    el.targetSiteInput.value = "";
-    applyServiceModeBlur();
+  const selectSite = async (url, msg) => {
+    state.prefs.targetSite = url;
+    if (url) state.prefs.subTab = "current";
+    el.targetSiteInput.value = url;
     await savePrefs();
-    await chrome.runtime.sendMessage({ action: "setLastActiveTabUrl", url: "" });
+    await chrome.runtime.sendMessage({ action: "setLastActiveTabUrl", url });
     el.tabPickerModal.close();
     await refreshAllData();
-    showStatus("Cleared target site back to default.");
-  });
+    showStatus(msg);
+  };
 
-  el.openTabsList.append(resetBtn);
+  frag.appendChild(makeItem("Default (Clear Target Site)", "Unset active site URL / domain", () => selectSite("", "Cleared target site back to default.")));
 
   if (webTabs.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
     empty.textContent = "No readable open HTTP/HTTPS tabs found.";
-    el.openTabsList.appendChild(empty);
+    frag.appendChild(empty);
   } else {
     for (const tab of webTabs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "tab-pick-item";
+      const btn = makeItem(tab.title || tab.url, tab.url, () => selectSite(tab.url, `Selected site: ${normalizeHost(tab.url)}`));
       btn.title = `${tab.title || tab.url} — ${tab.url}`;
-
-      const titleDiv = document.createElement("div");
-      titleDiv.className = "tab-pick-title";
-      titleDiv.textContent = tab.title || tab.url;
-
-      const urlDiv = document.createElement("div");
-      urlDiv.className = "tab-pick-url";
-      urlDiv.textContent = tab.url;
-
-      btn.append(titleDiv, urlDiv);
-
-      btn.addEventListener("click", async () => {
-        state.prefs.targetSite = tab.url;
-        state.prefs.subTab = "current";
-        el.targetSiteInput.value = tab.url;
-        applyServiceModeBlur();
-        await savePrefs();
-        await chrome.runtime.sendMessage({ action: "setLastActiveTabUrl", url: tab.url });
-        el.tabPickerModal.close();
-        await refreshAllData();
-        showStatus(`Selected site: ${normalizeHost(tab.url)}`);
-      });
-      el.openTabsList.appendChild(btn);
+      frag.appendChild(btn);
     }
   }
 
+  el.openTabsList.replaceChildren(frag);
   el.tabPickerModal.showModal();
 }
 
-function getEffectiveTargetSite() {
-  const isAdvancedOpen = Boolean(el.advancedOptionsPanel && !el.advancedOptionsPanel.hidden);
-  return isAdvancedOpen ? state.prefs.targetSite : "";
-}
-
-function toggleAdvancedOptions() {
-  const isOpen = !el.advancedOptionsPanel.hidden;
-  el.advancedOptionsPanel.hidden = isOpen;
-  el.advancedOptionsBtn.setAttribute("aria-expanded", String(!isOpen));
-  el.advancedOptionsBtn.textContent = !isOpen ? "Advanced Options ▴" : "Advanced Options ▾";
-  renderEntries();
-}
-
-async function refreshAllData() {
-  await Promise.all([loadCookies(), loadLocalStorageFromTabs()]);
+async function refreshAllData(options = {}) {
+  await Promise.all([loadCookies(), loadLocalStorageFromTabs(options)]);
   renderEntries();
 }
 
 function bindEvents() {
-  el.advancedOptionsBtn.addEventListener("click", toggleAdvancedOptions);
-
-  el.hideLockedCheckbox.addEventListener("change", async () => {
-    state.prefs.hideLocked = el.hideLockedCheckbox.checked;
-    await savePrefs();
+  el.advancedOptionsBtn.addEventListener("click", () => {
+    const isOpen = !el.advancedOptionsPanel.hidden;
+    el.advancedOptionsPanel.hidden = isOpen;
+    el.advancedOptionsBtn.setAttribute("aria-expanded", String(!isOpen));
+    el.advancedOptionsBtn.textContent = !isOpen ? "Advanced Options ▴" : "Advanced Options ▾";
     renderEntries();
   });
 
-  el.targetSiteInput.addEventListener("change", async () => {
+  el.copyLogsBtn?.addEventListener("click", async () => {
+    const text = el.diagnosticsBox?.textContent || "";
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    showStatus("Copied diagnostic logs to clipboard.");
+  });
+
+  el.hideLockedCheckbox.addEventListener("change", () => {
+    state.prefs.hideLocked = el.hideLockedCheckbox.checked;
+    void savePrefs();
+    renderEntries();
+  });
+
+  el.targetSiteInput.addEventListener("click", () => {
+    if (state.prefs.serviceMode) el.targetSiteInput.classList.add("revealed");
+  });
+  el.targetSiteInput.addEventListener("change", () => {
     state.prefs.targetSite = el.targetSiteInput.value.trim();
-    applyServiceModeBlur();
-    await savePrefs();
+    void savePrefs();
     renderEntries();
   });
 
   el.useOpenTabBtn.addEventListener("click", openTabPicker);
   el.closeTabPickerBtn.addEventListener("click", () => el.tabPickerModal.close());
-  el.refreshBtn.addEventListener("click", refreshAllData);
+  el.refreshBtn.addEventListener("click", () => refreshAllData({ allowWake: true, allowPermissionPrompt: true }));
 
+  let searchTimer = null;
   el.searchInput.addEventListener("input", () => {
-    state.searchQuery = el.searchInput.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.searchQuery = el.searchInput.value;
+      renderEntries();
+    }, 120);
+  });
+
+  document.querySelector(".tabs-container")?.addEventListener("click", (e) => {
+    const mainBtn = e.target.closest(".main-tab");
+    const subBtn = e.target.closest(".sub-tab");
+    if (mainBtn) state.prefs.mainTab = mainBtn.dataset.mainTab;
+    else if (subBtn) state.prefs.subTab = subBtn.dataset.subTab;
+    else return;
+    void savePrefs();
     renderEntries();
   });
 
-  el.mainTabs.forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      state.prefs.mainTab = btn.dataset.mainTab;
-      await savePrefs();
-      renderEntries();
-    });
-  });
+  el.entriesContainer.addEventListener("click", async (e) => {
+    const blurTarget = e.target.closest(".service-blur");
+    if (blurTarget && state.prefs.serviceMode) {
+      blurTarget.classList.add("revealed");
+      return;
+    }
 
-  el.subTabs.forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      state.prefs.subTab = btn.dataset.subTab;
-      await savePrefs();
+    const actionBtn = e.target.closest("button[data-action]");
+    const card = e.target.closest(".entry-card");
+    if (!actionBtn || !card) return;
+
+    const entry = state.renderedEntries[Number(card.dataset.idx)];
+    if (!entry) return;
+
+    const { item, lockId, locked } = entry;
+    const isCookies = state.prefs.mainTab === "cookies";
+    const type = isCookies ? "cookies" : "localStorage";
+    const titleText = isCookies ? item.name : item.key;
+
+    if (actionBtn.dataset.action === "copy") {
+      await navigator.clipboard.writeText(String(item.value ?? ""));
+      showStatus(`Copied value for "${titleText}".`);
+    } else if (actionBtn.dataset.action === "edit") {
+      openEntryModal("edit", item, locked);
+    } else if (actionBtn.dataset.action === "lock") {
+      await setLocked(type, lockId, !locked);
+      showStatus(`${!locked ? "Locked" : "Unlocked"} "${titleText}".`);
       renderEntries();
-    });
+    } else if (actionBtn.dataset.action === "delete") {
+      if (locked) return showStatus(`Blocked: "${titleText}" is locked and cannot be deleted.`, true);
+      if (isCookies) {
+        await chrome.cookies.remove({ url: cookieUrlFromParts(item.domain, item.path, item.secure), name: item.name });
+      } else {
+        await runOnOriginTabs(item.origin, (k) => window.localStorage.removeItem(k), [item.key]);
+      }
+      showStatus(`Deleted "${titleText}".`);
+      await refreshAllData();
+    }
   });
 
   el.addEntryBtn.addEventListener("click", () => openEntryModal("add"));
   el.closeModalBtn.addEventListener("click", () => el.entryModal.close());
   el.cancelModalBtn.addEventListener("click", () => el.entryModal.close());
   el.entryForm.addEventListener("submit", handleEntryFormSubmit);
-
   el.deleteAllBtn.addEventListener("click", handleDeleteAllUnlocked);
   el.exportBtn.addEventListener("click", handleExport);
-  el.importFileInput.addEventListener("change", (e) => handleImportFile(e.target.files && e.target.files[0]));
+  el.importFileInput.addEventListener("change", (e) => handleImportFile(e.target.files?.[0]));
 }
 
 async function init() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const querySite = urlParams.get("site") || "";
-
+  const querySite = new URLSearchParams(window.location.search).get("site") || "";
   const stored = await chrome.storage.local.get([
     SHARED_KEYS.prefs,
     SHARED_KEYS.locks,
@@ -921,22 +732,16 @@ async function init() {
     SHARED_KEYS.selectedFontId
   ]);
 
-  state.prefs = {
-    ...DEFAULT_PREFS,
-    ...(stored[SHARED_KEYS.prefs] || {})
-  };
-  if (querySite) {
-    state.prefs.targetSite = querySite;
-  }
+  state.prefs = { ...DEFAULT_PREFS, ...(stored[SHARED_KEYS.prefs] || {}) };
+  if (querySite) state.prefs.targetSite = querySite;
 
-  state.locks = {
-    cookies: Array.isArray(stored[SHARED_KEYS.locks]?.cookies) ? stored[SHARED_KEYS.locks].cookies : [],
-    localStorage: Array.isArray(stored[SHARED_KEYS.locks]?.localStorage) ? stored[SHARED_KEYS.locks].localStorage : []
+  state.lockSets = {
+    cookies: new Set(Array.isArray(stored[SHARED_KEYS.locks]?.cookies) ? stored[SHARED_KEYS.locks].cookies : []),
+    localStorage: new Set(Array.isArray(stored[SHARED_KEYS.locks]?.localStorage) ? stored[SHARED_KEYS.locks].localStorage : [])
   };
 
   el.targetSiteInput.value = state.prefs.targetSite || "";
   el.hideLockedCheckbox.checked = Boolean(state.prefs.hideLocked);
-  applyServiceModeBlur();
   applyThemeToDocument(state.prefs.theme, stored[SHARED_KEYS.customCss] || "");
   applyFontToDocument(stored[SHARED_KEYS.fontLibrary], stored[SHARED_KEYS.selectedFontId]);
   bindEvents();

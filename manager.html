@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Private Cookie &amp; Storage Manager</title>
+  <title>Cookie &amp; Storage Manager</title>
   <link rel="stylesheet" href="manager.css">
   <style id="custom-theme-style"></style>
   <style id="custom-font-style"></style>
@@ -19,8 +19,8 @@
           </svg>
         </span>
         <div>
-          <h1>Private Cookie &amp; Storage Manager</h1>
-          <p class="subtitle">Local-only storage • Zero telemetry • Lock-protected entries</p>
+          <h1>Cookie &amp; Storage Manager</h1>
+          <p class="subtitle">Privacy focused, local only.</p>
         </div>
       </div>
 
@@ -48,8 +48,12 @@
           placeholder="https://example.com"
           spellcheck="false"
         >
+      </div>
+
+      <div class="site-actions">
         <button type="button" id="useOpenTabBtn" class="btn btn-secondary">Pick Open Tab</button>
         <button type="button" id="refreshBtn" class="btn btn-secondary">Refresh</button>
+        <button type="button" id="copyLogsBtn" class="btn btn-secondary">Copy Logs</button>
       </div>
 
       <div class="advanced-toggles">
@@ -59,7 +63,6 @@
         </label>
       </div>
 
-      <div id="statusBanner" class="status-banner" role="status" aria-live="polite"></div>
       <pre id="diagnosticsBox" class="diagnostics-box">Diagnostics: waiting for refresh...</pre>
     </div>
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Settings — Private Cookie &amp; Storage Manager</title>
+  <title>Settings — Cookie &amp; Storage Manager</title>
   <link rel="stylesheet" href="manager.css">
   <style id="custom-theme-style"></style>
   <style id="custom-font-style"></style>
@@ -52,7 +52,7 @@
             <option value="custom-css" disabled>Custom Loaded CSS</option>
           </select>
           <label class="btn btn-secondary">
-            <span>Load .CSS</span>
+            <span>Load .css</span>
             <input type="file" id="cssFileInput" accept=".css,text/css" hidden>
           </label>
           <button type="button" id="clearCssBtn" class="btn btn-ghost">Clear Custom CSS</button>
@@ -78,13 +78,16 @@
               hidden
             >
           </label>
-          <button type="button" id="clearFontsBtn" class="btn btn-ghost">Clear Saved Fonts</button>
+        </div>
+        <div id="fontUploadProgressRow" class="upload-progress-row" hidden>
+          <progress id="fontUploadProgress" class="upload-progress" max="100" value="0"></progress>
+          <span id="fontUploadProgressText" class="subtitle">0%</span>
         </div>
       </section>
 
       <section class="settings-card">
         <h2>Toolbar Icons &amp; Title</h2>
-        <p>Upload multiple images for the toolbar icon, pick one from the dropdown, and set the toolbar title.</p>
+        <p>Upload multiple images for the toolbar icon, pick one (or Default Icon) below, and set the toolbar title.</p>
         <div class="settings-row">
           <select id="iconSelect" aria-label="Select saved toolbar icon">
             <option value="default">Default Icon</option>
@@ -99,7 +102,10 @@
               hidden
             >
           </label>
-          <button type="button" id="resetIconBtn" class="btn btn-ghost">Reset Icon</button>
+        </div>
+        <div id="iconUploadProgressRow" class="upload-progress-row" hidden>
+          <progress id="iconUploadProgress" class="upload-progress" max="100" value="0"></progress>
+          <span id="iconUploadProgressText" class="subtitle">0%</span>
         </div>
         <div id="iconPreviewBar" class="icon-preview-bar" aria-label="Icon previews">
           <div class="icon-preview-current">
@@ -137,16 +143,60 @@
       </section>
 
       <section class="settings-card">
+        <h2>Delete Saved Data</h2>
+        <p>Clear locally stored icons, fonts, themes, locks, or all extension data.</p>
+        <div class="settings-row">
+          <button type="button" id="openDeleteDataBtn" class="btn btn-danger">Delete Saved Data</button>
+          <span id="deleteDataStatus" class="subtitle" role="status" aria-live="polite"></span>
+        </div>
+      </section>
+
+      <section class="settings-card">
         <h2>About</h2>
         <p>View the live extension version, repository link, privacy notes, and credits.</p>
         <div class="settings-row">
           <button type="button" id="openAboutBtn" class="btn btn-secondary">About App</button>
-          <span id="settingsVersionBadge" class="subtitle">v—</span>
+          <span id="settingsVersionBadge" class="subtitle">Loading Version</span>
         </div>
       </section>
-
     </main>
   </div>
+
+  <dialog id="deleteDataDialog" class="about-dialog" aria-labelledby="deleteDataTitle">
+    <div class="about-modal-card">
+      <div class="about-icon-badge about-icon-badge--danger" aria-hidden="true">!</div>
+      <h2 id="deleteDataTitle" class="about-heading">Delete Saved Data</h2>
+
+      <p class="about-copy">
+        Select which stored extension data you want to clear. This cannot be undone.
+      </p>
+
+      <div class="about-meta delete-dialog-options">
+        <label class="checkbox-inline">
+          <input type="checkbox" id="deleteIconsCheckbox">
+          <span>Saved Icons</span>
+        </label>
+        <label class="checkbox-inline">
+          <input type="checkbox" id="deleteFontsCheckbox">
+          <span>Saved Fonts</span>
+        </label>
+        <label class="checkbox-inline">
+          <input type="checkbox" id="deleteThemesCheckbox">
+          <span>Themes &amp; Custom CSS</span>
+        </label>
+        <label class="checkbox-inline">
+          <input type="checkbox" id="deleteAllDataCheckbox">
+          <span>All Data (includes locks &amp; preferences)</span>
+        </label>
+      </div>
+
+      <div class="about-actions" style="gap: 10px;">
+        <button type="button" id="closeDeleteDataBtn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="deleteDataBtn" class="btn btn-danger" disabled>Delete Selected</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="aboutDialog" class="about-dialog" aria-labelledby="aboutTitle">
     <div class="about-modal-card">
       <div class="about-icon-badge" aria-hidden="true">i</div>
