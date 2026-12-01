@@ -4,11 +4,14 @@ import {
   normalizeHost,
   readFileAsText,
   applyThemeToDocument,
-  applyFontToDocument
+  applyFontToDocument,
+  enableSheetDrag
 } from "./shared.mjs";
 
 const $ = (id) => document.getElementById(id);
-
+const PAGE_SIZE = 50;
+const MAX_PREVIEW_CHARS = 500;
+let toastTimer = null;
 const state = {
   prefs: { ...DEFAULT_PREFS },
   lockSets: { cookies: new Set(), localStorage: new Set() },
@@ -17,6 +20,7 @@ const state = {
   renderedEntries: [],
   readableTabIds: new Set(),
   searchQuery: "",
+  renderLimit: PAGE_SIZE,
   editingContext: null,
   lastStatus: "",
   lastDiagnostics: ""
@@ -36,7 +40,7 @@ for (const id of [
   "entryForm", "modalTitle", "closeModalBtn", "cancelModalBtn", "modalDomainLabel",
   "modalDomainInput", "modalNameLabel", "modalNameInput", "modalValueInput",
   "cookieExtraFields", "modalPathInput", "modalSameSiteInput", "modalSecureInput",
-  "modalHttpOnlyInput", "modalLockInput", "tabPickerModal", "closeTabPickerBtn", "openTabsList"
+  "modalHttpOnlyInput", "modalLockInput", "tabPickerModal", "closeTabPickerBtn", "openTabsList", "valueFormatBar", "toastPill"
 ]) el[id] = $(id);
 
 const showStatus = (message, isError = false) => {
@@ -330,9 +334,10 @@ function renderEntries() {
   el.targetSiteInput?.classList.toggle("service-blur", serviceMode);
   if (!serviceMode) el.targetSiteInput?.classList.remove("revealed");
 
-  state.renderedEntries = visible;
+  const slice = visible.slice(0, state.renderLimit);
+  state.renderedEntries = slice;
 
-  if (visible.length === 0) {
+  if (slice.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
     const hasHost = Boolean(normalizeHost(el.advancedOptionsPanel && !el.advancedOptionsPanel.hidden ? state.prefs.targetSite : ""));
@@ -359,7 +364,7 @@ function renderEntries() {
     return btn;
   };
 
-  visible.forEach(({ item, locked }, index) => {
+  slice.forEach(({ item, locked }, index) => {
     const titleText = isCookies ? item.name : item.key;
     const scopeText = isCookies ? `${item.domain}${item.path}` : item.origin;
 
@@ -400,14 +405,30 @@ function renderEntries() {
       makeBtn("delete", "Delete", "btn-danger", locked, locked ? "Locked entries cannot be deleted" : "Delete entry")
     );
 
+    const rawVal = String(item.value ?? "");
     const valPre = document.createElement("pre");
     valPre.className = `entry-value${blurClass}`;
-    valPre.textContent = String(item.value ?? "");
+    valPre.textContent =
+      rawVal.length > MAX_PREVIEW_CHARS
+        ? `${rawVal.slice(0, MAX_PREVIEW_CHARS)}… (${(rawVal.length / 1024).toFixed(1)} KB)`
+        : rawVal;
 
     top.append(meta, actions);
     card.append(top, valPre);
     frag.appendChild(card);
   });
+
+  if (visible.length > slice.length) {
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn btn-secondary";
+    moreBtn.textContent = `Show More (${visible.length - slice.length} remaining)`;
+    moreBtn.addEventListener("click", () => {
+      state.renderLimit += PAGE_SIZE;
+      renderEntries();
+    });
+    frag.appendChild(moreBtn);
+  }
 
   el.entriesContainer.replaceChildren(frag);
 }
@@ -425,6 +446,9 @@ function openEntryModal(mode, existing = null, existingLocked = false) {
   el.modalDomainInput.value = existing ? (isCookies ? existing.domain : existing.origin) : (isCookies ? defaultHost : `https://${defaultHost}`);
   el.modalNameInput.value = existing ? (isCookies ? existing.name : existing.key) : "";
   el.modalValueInput.value = existing?.value ?? "";
+  state.rawModalValue = el.modalValueInput.value;
+  updateAvailableFormats();
+  setModalFormat("raw");
   el.modalLockInput.checked = Boolean(existingLocked);
 
   if (isCookies) {
@@ -434,6 +458,92 @@ function openEntryModal(mode, existing = null, existingLocked = false) {
     el.modalHttpOnlyInput.checked = Boolean(existing?.httpOnly);
   }
   el.entryModal.showModal();
+}
+function showToast(message) {
+  if (!el.toastPill) return;
+  el.toastPill.textContent = message;
+  el.toastPill.hidden = false;
+  try { el.toastPill.showPopover?.(); } catch {}
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    try { el.toastPill.hidePopover?.(); } catch {}
+    el.toastPill.hidden = true;
+  }, 2600);
+}
+
+const decodeB64 = (str) => {
+  const norm = str.trim().replace(/-/g, "+").replace(/_/g, "/");
+  const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+  const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+};
+
+function updateAvailableFormats() {
+  const src = (state.rawModalValue || "").trim();
+  let canJson = false;
+  let canJwt = false;
+  let canBase64 = false;
+
+  if (src) {
+    try {
+      const parsed = JSON.parse(src);
+      canJson = typeof parsed === "object" && parsed !== null;
+    } catch {}
+
+    const parts = src.split(".");
+    if (parts.length === 3 && parts[0] && parts[1]) {
+      try {
+        JSON.parse(decodeB64(parts[0]));
+        JSON.parse(decodeB64(parts[1]));
+        canJwt = true;
+      } catch {}
+    }
+
+    if (!canJwt && src.length >= 4 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(src)) {
+      try {
+        const decoded = decodeB64(src);
+        canBase64 = decoded.length > 0 && !/[\x00-\x08\x0E-\x1F]/.test(decoded);
+      } catch {}
+    }
+  }
+
+  const anyExtra = canJson || canJwt || canBase64;
+  el.valueFormatBar.hidden = !anyExtra;
+  el.valueFormatBar.querySelector('[data-format="json"]').hidden = !canJson;
+  el.valueFormatBar.querySelector('[data-format="jwt"]').hidden = !canJwt;
+  el.valueFormatBar.querySelector('[data-format="base64"]').hidden = !canBase64;
+}
+
+function setModalFormat(mode) {
+  const chips = el.valueFormatBar.querySelectorAll(".format-chip");
+  chips.forEach((b) => b.classList.toggle("active", b.dataset.format === mode));
+
+  if (mode === "raw") {
+    el.modalValueInput.value = state.rawModalValue;
+    return;
+  }
+
+  try {
+    const src = state.rawModalValue;
+    if (mode === "json") {
+      el.modalValueInput.value = JSON.stringify(JSON.parse(src), null, 2);
+    } else if (mode === "jwt") {
+      const parts = src.trim().split(".");
+      if (parts.length !== 3) throw new Error("Invalid JWT structure");
+      el.modalValueInput.value = JSON.stringify({
+        header: JSON.parse(decodeB64(parts[0])),
+        payload: JSON.parse(decodeB64(parts[1])),
+        signature: parts[2]
+      }, null, 2);
+    } else if (mode === "base64") {
+      el.modalValueInput.value = decodeB64(src);
+    }
+  } catch (err) {
+    console.error("[CookieManager] Value decode error:", err);
+    showToast("Could not decode value — see browser console.");
+    chips.forEach((b) => b.classList.toggle("active", b.dataset.format === "raw"));
+    el.modalValueInput.value = state.rawModalValue;
+  }
 }
 
 async function handleEntryFormSubmit(event) {
@@ -615,6 +725,7 @@ async function openTabPicker() {
 }
 
 async function refreshAllData(options = {}) {
+  state.renderLimit = PAGE_SIZE;
   await Promise.all([loadCookies(), loadLocalStorageFromTabs(options)]);
   renderEntries();
 }
@@ -625,7 +736,29 @@ function bindEvents() {
     el.advancedOptionsPanel.hidden = isOpen;
     el.advancedOptionsBtn.setAttribute("aria-expanded", String(!isOpen));
     el.advancedOptionsBtn.textContent = !isOpen ? "Advanced Options ▴" : "Advanced Options ▾";
+    state.renderLimit = PAGE_SIZE;
     renderEntries();
+  });
+  enableSheetDrag(el.entryModal);
+  enableSheetDrag(el.tabPickerModal);
+
+  el.modalValueInput.addEventListener("input", () => {
+    if (el.valueFormatBar?.querySelector(".format-chip.active")?.dataset.format === "raw") {
+      state.rawModalValue = el.modalValueInput.value;
+      updateAvailableFormats();
+    }
+  });
+
+  el.valueFormatBar?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".format-chip");
+    if (btn?.dataset.format) setModalFormat(btn.dataset.format);
+  });
+
+
+
+  el.entryModal.querySelector(".value-format-bar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".format-chip");
+    if (btn?.dataset.format) setModalFormat(btn.dataset.format);
   });
 
   el.copyLogsBtn?.addEventListener("click", async () => {
@@ -637,6 +770,7 @@ function bindEvents() {
 
   el.hideLockedCheckbox.addEventListener("change", () => {
     state.prefs.hideLocked = el.hideLockedCheckbox.checked;
+    state.renderLimit = PAGE_SIZE;
     void savePrefs();
     renderEntries();
   });
@@ -646,6 +780,7 @@ function bindEvents() {
   });
   el.targetSiteInput.addEventListener("change", () => {
     state.prefs.targetSite = el.targetSiteInput.value.trim();
+    state.renderLimit = PAGE_SIZE;
     void savePrefs();
     renderEntries();
   });
@@ -659,6 +794,7 @@ function bindEvents() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       state.searchQuery = el.searchInput.value;
+      state.renderLimit = PAGE_SIZE;
       renderEntries();
     }, 120);
   });
@@ -669,6 +805,7 @@ function bindEvents() {
     if (mainBtn) state.prefs.mainTab = mainBtn.dataset.mainTab;
     else if (subBtn) state.prefs.subTab = subBtn.dataset.subTab;
     else return;
+    state.renderLimit = PAGE_SIZE;
     void savePrefs();
     renderEntries();
   });

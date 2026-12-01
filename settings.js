@@ -4,8 +4,10 @@ import {
   readFileAsText,
   readFileAsDataUrl,
   applyFontToDocument,
-  applyThemeToDocument
+  applyThemeToDocument,
+  enableSheetDrag
 } from "./shared.mjs";
+
 
 const $ = (id) => document.getElementById(id);
 
@@ -545,7 +547,8 @@ function bindEvents() {
       enabled: el.contextMenuCheckbox.checked
     });
   });
-
+  enableSheetDrag(el.aboutDialog);
+  enableSheetDrag(el.deleteDataDialog);
   el.openDeleteDataBtn?.addEventListener("click", () => {
     resetDeleteDataCheckboxes();
     el.deleteDataStatus.textContent = "";

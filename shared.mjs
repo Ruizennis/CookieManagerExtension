@@ -162,3 +162,71 @@ export async function applyFontToDocument(library, selectedId, styleEl = null) {
     targetStyle.textContent = "";
   }
 }
+
+export function enableSheetDrag(dialog) {
+  if (!dialog || dialog.dataset.sheetDragBound) return;
+  dialog.dataset.sheetDragBound = "1";
+
+  const card = dialog.querySelector(".modal-card, .about-modal-card");
+  if (!card) return;
+
+  let startY = 0;
+  let currentY = 0;
+  let dragging = false;
+
+  card.addEventListener("touchstart", (e) => {
+    if (window.innerWidth >= 680 || e.touches.length !== 1) return;
+    if (e.target.closest("textarea, input, select, button, a") && card.scrollTop > 0) return;
+    if (e.target.closest("textarea")) return;
+
+    startY = e.touches[0].clientY;
+    currentY = 0;
+    dragging = true;
+    dialog.style.transition = "none";
+  }, { passive: true });
+
+  card.addEventListener("touchmove", (e) => {
+    if (!dragging) return;
+    const deltaY = e.touches[0].clientY - startY;
+
+    // Only intercept downward drag when scrolled to top, or upward drag to expand
+    if (deltaY > 0 && card.scrollTop <= 0) {
+      currentY = deltaY;
+      dialog.style.transform = `translateY(${deltaY}px)`;
+    } else if (deltaY < -30 && !dialog.classList.contains("is-expanded")) {
+      currentY = deltaY;
+      dialog.style.transform = `translateY(${Math.max(deltaY * 0.25, -24)}px)`;
+    }
+  }, { passive: true });
+
+  card.addEventListener("touchend", () => {
+    if (!dragging) return;
+    dragging = false;
+    dialog.style.transition = "transform 0.2s ease";
+
+    if (currentY > 90) {
+      if (dialog.classList.contains("is-expanded")) {
+        dialog.classList.remove("is-expanded");
+        dialog.style.transform = "translateY(0)";
+      } else {
+        dialog.style.transform = "translateY(100%)";
+        setTimeout(() => {
+          dialog.close();
+          dialog.style.transform = "";
+          dialog.style.transition = "";
+        }, 180);
+      }
+    } else if (currentY < -45) {
+      dialog.classList.add("is-expanded");
+      dialog.style.transform = "translateY(0)";
+    } else {
+      dialog.style.transform = "translateY(0)";
+    }
+  });
+
+  dialog.addEventListener("close", () => {
+    dialog.classList.remove("is-expanded");
+    dialog.style.transform = "";
+    dialog.style.transition = "";
+  });
+}
